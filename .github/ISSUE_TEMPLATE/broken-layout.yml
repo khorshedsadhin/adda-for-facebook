@@ -1,0 +1,24 @@
+name: Broken layout
+description: Something on the page looks wrong or stopped working
+labels: [bug]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What went wrong?
+      description: Say what you saw and what you expected. Cover names and messages in screenshots.
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 143, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Layout report
+      description: Open Facebook with a chat open, click the Adda icon, then Copy layout report. Read it before you paste it.
+      render: text

@@ -1,0 +1,14 @@
+# Packed extension and its signing key
+*.crx
+*.pem
+*.zip
+
+# Local tools
+.claude/
+.vscode/
+.idea/
+node_modules/
+
+# System files
+.DS_Store
+Thumbs.db
