@@ -1,0 +1,123 @@
+/* Colors, type and shape. Most of this works by overriding Facebook's own
+   design tokens, so it survives Facebook renaming its CSS classes. */
+
+html[data-adda="on"] {
+  --adda-ground: #000;
+  --adda-bar: #161617;
+  --adda-room: #161617;
+  --adda-surface: #1c1c1e;
+  --adda-raised: #2c2c2e;
+  --adda-line: #38383a;
+  --adda-text: #f5f5f7;
+  --adda-muted: #98989d;
+  --adda-accent: #2997ff;
+  --adda-mine: #0071e3;
+  --adda-theirs: #2c2c2e;
+  --adda-font: "SF Pro Text", "Adda Sans", "Segoe UI Variable Text", "Nirmala UI", sans-serif;
+}
+
+/* ---------- Facebook tokens, dark mode ---------- */
+
+html[data-adda="on"].__fb-dark-mode,
+html[data-adda="on"] .__fb-dark-mode {
+  --web-wash: var(--adda-ground) !important;
+  --wash: var(--adda-raised) !important;
+  --surface-background: var(--adda-surface) !important;
+  --card-background: var(--adda-surface) !important;
+  --card-background-flat: var(--adda-raised) !important;
+  --nav-bar-background: var(--adda-bar) !important;
+  --nav-bar-background-gradient: none !important;
+  --nav-bar-background-gradient-wash: none !important;
+  --popover-background: var(--adda-raised) !important;
+  --popover-card-background: var(--adda-surface) !important;
+  --comment-background: var(--adda-raised) !important;
+  --comment-footer-background: var(--adda-line) !important;
+  --input-background: var(--adda-surface) !important;
+  --input-border-color: var(--adda-line) !important;
+  --toast-background: var(--adda-raised) !important;
+  --secondary-button-background-floating: var(--adda-raised) !important;
+
+  --divider: var(--adda-line) !important;
+  --media-inner-border: transparent !important;
+  --media-outer-border: var(--adda-ground) !important;
+
+  --primary-text: var(--adda-text) !important;
+  --primary-icon: var(--adda-text) !important;
+  --secondary-button-text: var(--adda-text) !important;
+  --secondary-text: var(--adda-muted) !important;
+  --secondary-icon: var(--adda-muted) !important;
+  --section-header-text: var(--adda-muted) !important;
+  --placeholder-text: var(--adda-muted) !important;
+  --placeholder-icon: var(--adda-muted) !important;
+
+  --accent: var(--adda-accent) !important;
+  --blue-link: var(--adda-accent) !important;
+  --primary-button-background: var(--adda-mine) !important;
+  --primary-deemphasized-button-background: rgba(41, 151, 255, 0.18) !important;
+  --primary-deemphasized-button-text: var(--adda-accent) !important;
+  --highlight-bg: rgba(41, 151, 255, 0.18) !important;
+  --hover-overlay: rgba(255, 255, 255, 0.06) !important;
+  --press-overlay: rgba(255, 255, 255, 0.1) !important;
+
+  --shadow-1: transparent !important;
+  --shadow-2: transparent !important;
+
+  --messenger-card-background: var(--adda-room) !important;
+  --mwp-header-background-color: var(--adda-room) !important;
+  --mwp-header-button-color: var(--adda-muted) !important;
+  --mwp-message-row-background: var(--adda-room) !important;
+  --messenger-reply-background: var(--adda-surface) !important;
+  --chat-incoming-message-bubble-background-color: var(--adda-theirs) !important;
+  --chat-outgoing-message-bubble-background-color: var(--adda-mine) !important;
+
+  --scroll-thumb: var(--adda-line) !important;
+}
+
+/* ---------- Shape ---------- */
+
+html[data-adda="on"],
+html[data-adda="on"] .__fb-dark-mode,
+html[data-adda="on"] .__fb-light-mode {
+  --card-corner-radius: 18px !important;
+  --dialog-corner-radius: 20px !important;
+  --button-corner-radius: 18px !important;
+  --nav-list-cell-corner-radius: 12px !important;
+  --list-cell-corner-radius: 12px !important;
+}
+
+/* ---------- Type ---------- */
+
+html[data-adda="on"] body,
+html[data-adda="on"] body *:not(code, pre, code *, pre *) {
+  font-family: var(--adda-font) !important;
+}
+
+/* SF is set slightly tight at reading sizes. */
+html[data-adda="on"] body {
+  letter-spacing: -0.011em;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Bangla has tall vowel signs, so post text needs more line height. */
+html[data-adda="on"] :is(
+    [data-ad-preview="message"],
+    [data-ad-comet-preview="message"],
+    [data-ad-rendering-role="story_message"]
+  ) :is(span, div) {
+  line-height: 1.55 !important;
+}
+
+html[data-adda="on"] ::selection {
+  background: rgba(41, 151, 255, 0.4);
+}
+
+/* ---------- Header ---------- */
+
+html[data-adda="on"].__fb-dark-mode [role="banner"] {
+  --shadow-inset: transparent !important;
+}
+
+html[data-adda="on"] :is(a, [role="button"], [role="link"]):focus-visible {
+  outline: 2px solid var(--adda-accent) !important;
+  outline-offset: 2px;
+}

@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "Adda for Facebook",
+  "version": "2.0.0",
+  "description": "A calm Facebook with a full-height chat panel. Runs only on this computer.",
+  "permissions": [
+    "storage"
+  ],
+  "icons": {
+    "16": "assets/icons/16.png",
+    "48": "assets/icons/48.png",
+    "128": "assets/icons/128.png"
+  },
+  "action": {
+    "default_title": "Adda settings",
+    "default_popup": "src/popup/popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.facebook.com/*"
+      ],
+      "css": [
+        "assets/fonts/font.css",
+        "src/styles/theme.css",
+        "src/styles/layout.css"
+      ],
+      "js": [
+        "src/shared/settings.js",
+        "src/content/unread.js",
+        "src/content/content.js"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "src/content/probe.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ]
+}

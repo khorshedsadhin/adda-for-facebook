@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Adda settings</title>
+    <link rel="stylesheet" href="../../assets/fonts/font.css" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="group">
+      <label class="row">
+        <span>Use the Adda design</span>
+        <input type="checkbox" role="switch" data-key="on" />
+      </label>
+    </div>
+
+    <div id="options">
+      <div class="group">
+        <label class="row"><span>Full-height chat panel</span><input type="checkbox" role="switch" data-key="panel" /></label>
+        <label class="row"><span>Don't mark as seen until I open it</span><input type="checkbox" role="switch" data-key="hold" /></label>
+      </div>
+
+      <h2>Hide from Facebook</h2>
+      <div class="group">
+        <label class="row"><span>Stories</span><input type="checkbox" role="switch" data-key="stories" /></label>
+        <label class="row"><span>Reels</span><input type="checkbox" role="switch" data-key="reels" /></label>
+        <label class="row"><span>Marketplace and games</span><input type="checkbox" role="switch" data-key="market" /></label>
+        <label class="row"><span>People you may know</span><input type="checkbox" role="switch" data-key="suggest" /></label>
+        <label class="row"><span>Shortcuts and extra menu items</span><input type="checkbox" role="switch" data-key="extra" /></label>
+        <label class="row"><span>Ads beside the feed</span><input type="checkbox" role="switch" data-key="ads" /></label>
+      </div>
+    </div>
+
+    <button id="report" type="button">Copy layout report</button>
+    <p id="note" role="status">For fixing a broken layout. It has no names or messages.</p>
+
+    <script src="../shared/settings.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

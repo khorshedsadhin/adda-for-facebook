@@ -1,0 +1,675 @@
+// Finds parts of the Facebook page by role, label, link and size (never by
+// CSS class, those change often) and marks them with data-adda-* attributes.
+// All the visual work happens in theme.css and layout.css.
+(() => {
+  const root = document.documentElement;
+  const CLOSE_CHAT = '[role="button"][aria-label^="Close chat" i]';
+  const FEED_UNIT = '[aria-posinset], [data-pagelet^="FeedUnit"], [role="feed"] > div';
+
+  let settings = { ...ADDA_DEFAULTS };
+
+  // ---------- Settings ----------
+
+  function setAttr(el, name, value) {
+    if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+  }
+
+  function applySettings() {
+    setAttr(root, "data-adda", settings.on ? "on" : "off");
+    setAttr(root, "data-adda-panel", settings.on && settings.panel ? "on" : "off");
+    setAttr(root, "data-adda-hide", ADDA_HIDE_KEYS.filter((k) => settings[k]).join(" "));
+    if (!settings.on || !settings.panel) releaseAllChats();
+    if (!settings.on) clearBubbles();
+    AddaUnread.setEnabled(settings.on && settings.panel && settings.hold);
+    schedule();
+  }
+
+  chrome.storage.local.get(ADDA_DEFAULTS).then((saved) => {
+    settings = saved;
+    applySettings();
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    const own = Object.entries(changes).filter(([key]) => key in ADDA_DEFAULTS);
+    if (!own.length) return;
+    for (const [key, { newValue }] of own) {
+      settings[key] = newValue ?? ADDA_DEFAULTS[key];
+    }
+    applySettings();
+  });
+
+  // ---------- Chat panel ----------
+
+  const scrollers = new WeakMap(); // chat card -> its message list
+
+  // The popup is the closest ancestor of its close button that is as big as a
+  // chat window and holds the message box, if there is one.
+  function findChatCard(button) {
+    let fallback = null;
+    for (let el = button.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (el.querySelectorAll(CLOSE_CHAT).length > 1) break;
+      const r = el.getBoundingClientRect();
+      if (r.width > 700) break;
+      if (r.height < 300 || r.width < 240) continue;
+      if (el.querySelector('[role="textbox"]')) return el;
+      fallback ??= el;
+    }
+    return fallback;
+  }
+
+  // Wrappers of the same size stay behind when the card moves to the side.
+  // Mark them so they turn invisible and let clicks through.
+  function markShells(card) {
+    const size = card.getBoundingClientRect();
+    for (let el = card.parentElement; el && el !== document.body; el = el.parentElement) {
+      const r = el.getBoundingClientRect();
+      if (Math.abs(r.width - size.width) > 2 || Math.abs(r.height - size.height) > 2) break;
+      el.setAttribute("data-adda-shell", "");
+    }
+  }
+
+  function releaseChat(card) {
+    AddaUnread.forget(card);
+    const names = ["data-adda-chat", "data-adda-field", "data-adda-col", "data-adda-fill", "data-adda-head", "data-adda-plain", "data-adda-list", "data-adda-foot"];
+    for (const name of names) {
+      card.removeAttribute(name);
+      card.querySelectorAll(`[${name}]`).forEach((el) => el.removeAttribute(name));
+    }
+    for (let el = card.parentElement; el?.hasAttribute("data-adda-shell"); el = el.parentElement) {
+      el.removeAttribute("data-adda-shell");
+    }
+    card.style.removeProperty("--adda-index");
+    card.style.removeProperty("--adda-count");
+    scrollers.delete(card);
+    shown.delete(card);
+  }
+
+  function releaseAllChats() {
+    document.querySelectorAll("[data-adda-chat]").forEach(releaseChat);
+    document.querySelectorAll("[data-adda-lift]").forEach((el) => el.removeAttribute("data-adda-lift"));
+    root.removeAttribute("data-adda-chatting");
+  }
+
+  function liftAncestors(card) {
+    for (let el = card.parentElement; el && el !== document.body; el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      const traps =
+        cs.transform !== "none" ||
+        cs.translate !== "none" ||
+        cs.scale !== "none" ||
+        cs.filter !== "none" ||
+        cs.backdropFilter !== "none" ||
+        cs.perspective !== "none" ||
+        cs.clipPath !== "none" ||
+        cs.contain !== "none" ||
+        cs.containerType !== "normal" ||
+        cs.contentVisibility === "auto" ||
+        /transform|filter|perspective/.test(cs.willChange);
+      if (traps) el.setAttribute("data-adda-lift", "");
+    }
+  }
+
+  function markHead(card, button) {
+    const wide = (el) => el.getBoundingClientRect().width >= card.getBoundingClientRect().width * 0.9;
+    let head = button.parentElement;
+    while (head !== card && !wide(head)) head = head.parentElement;
+    if (head === card || head.getBoundingClientRect().height > 90) return;
+    head.setAttribute("data-adda-head", "");
+    const layers = [...head.querySelectorAll("div")].filter(wide);
+    for (let el = head.parentElement; el !== card && el.getBoundingClientRect().height <= 90; el = el.parentElement) {
+      layers.push(el);
+    }
+    layers.forEach((el) => el.setAttribute("data-adda-plain", ""));
+  }
+
+  function markField(card) {
+    const box = card.querySelector('[role="textbox"][contenteditable="true"]');
+    if (!box || box.closest("[data-adda-field]")) return;
+    const limit = card.getBoundingClientRect().width * 0.92;
+    for (let el = box; el && el !== card; el = el.parentElement) {
+      if (el.getBoundingClientRect().width > limit) return;
+      if (hasFill(getComputedStyle(el))) return el.setAttribute("data-adda-field", "");
+    }
+  }
+
+  // Keep the newest message in view when the panel or its content changes
+  // size. Only scrolling up by hand turns this off.
+  const follow = new WeakMap(); // message list -> is it kept at the end?
+  let lastTouch = -Infinity;
+  for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) {
+    addEventListener(type, () => (lastTouch = performance.now()), { capture: true, passive: true });
+  }
+  const isAtEnd = (el) => Math.abs(el.scrollHeight - el.clientHeight - Math.abs(el.scrollTop)) < 40;
+  const toEnd = (list) => {
+    if (follow.get(list)) list.scrollTop = list.scrollHeight;
+  };
+  const sizes = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const list = follow.has(target) ? target : target.parentElement;
+      if (list) toEnd(list);
+    }
+  });
+
+  function followEnd(list) {
+    if (follow.has(list) || getComputedStyle(list).flexDirection === "column-reverse") return;
+    follow.set(list, true); // a chat opens at its newest message
+    list.addEventListener(
+      "scroll",
+      () => {
+        if (isAtEnd(list)) follow.set(list, true);
+        else if (performance.now() - lastTouch < 1500) follow.set(list, false);
+      },
+      { passive: true }
+    );
+    sizes.observe(list);
+    for (const child of list.children) sizes.observe(child);
+    toEnd(list);
+  }
+
+  function findScroller(card) {
+    let best = null;
+    let bestArea = 0;
+    for (const el of card.querySelectorAll("div")) {
+      const r = el.getBoundingClientRect();
+      const area = r.width * r.height;
+      if (r.height < 100 || area <= bestArea) continue;
+      if (/auto|scroll/.test(getComputedStyle(el).overflowY)) [best, bestArea] = [el, area];
+    }
+    return best;
+  }
+
+  function stretch(card, scroller) {
+    for (let el = scroller; el !== card; el = el.parentElement) {
+      const parent = el.parentElement;
+      const position = getComputedStyle(el).position;
+      if (position === "absolute" || position === "fixed") continue; // follows its container
+      const cs = getComputedStyle(parent);
+      const inFlow = [...parent.children].filter((c) => {
+        const s = getComputedStyle(c);
+        return s.display !== "none" && s.position !== "absolute" && s.position !== "fixed";
+      });
+      const isRow = cs.display.includes("flex") && cs.flexDirection.startsWith("row") && inFlow.length > 1;
+      if (!isRow) parent.setAttribute("data-adda-col", "");
+      el.setAttribute("data-adda-fill", "");
+    }
+  }
+
+  // The row with the message box: same color as the rest of the panel.
+  function markFoot(card, scroller) {
+    let foot = card.querySelector('[role="textbox"][contenteditable="true"]');
+    if (!foot || foot.closest("[data-adda-foot]")) return;
+    while (foot.parentElement !== card && !foot.parentElement.contains(scroller)) foot = foot.parentElement;
+    if (foot.contains(scroller)) return;
+    foot.setAttribute("data-adda-foot", "");
+    const width = card.getBoundingClientRect().width * 0.92;
+    for (const el of foot.querySelectorAll("div")) {
+      if (el.getBoundingClientRect().width >= width) el.setAttribute("data-adda-plain", "");
+    }
+  }
+
+  // ---------- At most two chats ----------
+
+  const MAX_CHATS = 2;
+  const lastUsed = new WeakMap(); // chat card -> order of last use
+  let useCount = 0;
+  const parkTried = new WeakSet();
+
+  addEventListener(
+    "focusin",
+    (e) => {
+      const card = e.target instanceof Element && e.target.closest("[data-adda-chat]");
+      if (card) lastUsed.set(card, ++useCount);
+    },
+    true
+  );
+
+  // Uses Facebook's own minimize button, so the chat stays one click away.
+  function parkExtraChats(cards) {
+    const newest = cards.reduce((a, b) => (lastUsed.get(b) > lastUsed.get(a) ? b : a), cards[0]);
+    const idle = cards
+      .filter((card) => card !== newest && !card.contains(document.activeElement) && !parkTried.has(card))
+      .sort((a, b) => lastUsed.get(a) - lastUsed.get(b));
+    for (const card of idle.slice(0, Math.max(0, cards.length - MAX_CHATS))) {
+      const button = card.querySelector('[role="button"][aria-label^="Minimi" i]');
+      if (!button) continue;
+      parkTried.add(card);
+      shown.delete(card);
+      card.setAttribute("data-adda-parked", "");
+      button.click();
+      // If Facebook did not minimize it, show it again instead of losing it.
+      setTimeout(() => {
+        card.removeAttribute("data-adda-parked");
+        schedule();
+      }, 1500);
+    }
+    return cards.filter((card) => !card.hasAttribute("data-adda-parked"));
+  }
+
+  // ---------- Which chats are on screen ----------
+
+  // Facebook keeps minimized chats on the page, only hidden.
+  const shown = new Set();
+  const openedAt = new WeakMap(); // chat card -> order of opening, oldest on top
+  const isShown = (card) => card.isConnected && card.checkVisibility({ visibilityProperty: true }) && card.offsetHeight > 0;
+
+  function onScreen(cards) {
+    for (const card of shown) if (!card.isConnected) shown.delete(card);
+    // Facebook puts the newest chat first, so go through them backwards.
+    const visible = [...cards].reverse().filter((card) => {
+      if (card.hasAttribute("data-adda-parked")) return false;
+      if (isShown(card)) {
+        if (!shown.has(card) && !parkTried.has(card)) {
+          // Just opened or brought back.
+          lastUsed.set(card, ++useCount);
+          openedAt.set(card, useCount);
+        }
+        shown.add(card);
+        return true;
+      }
+      shown.delete(card);
+      parkTried.delete(card);
+      return false;
+    });
+    return visible.sort((a, b) => openedAt.get(a) - openedAt.get(b));
+  }
+
+  // Hiding a chat changes nothing that the page observer below can see.
+  setInterval(() => {
+    if (document.hidden || !settings.on || !settings.panel) return;
+    for (const card of document.querySelectorAll("[data-adda-chat]:not([data-adda-parked])")) {
+      if (isShown(card) !== shown.has(card)) return schedule();
+    }
+  }, 300);
+
+  function updateChats() {
+    if (!settings.on || !settings.panel) return;
+
+    for (const card of document.querySelectorAll("[data-adda-chat]")) {
+      if (card.querySelectorAll(CLOSE_CHAT).length !== 1) releaseChat(card);
+    }
+
+    let cards = [];
+    for (const button of document.querySelectorAll(CLOSE_CHAT)) {
+      let card = button.closest("[data-adda-chat]");
+      if (!card) {
+        card = findChatCard(button);
+        if (!card) continue;
+        markHead(card, button);
+        markShells(card);
+        card.setAttribute("data-adda-chat", "");
+      } else if (!card.querySelector("[data-adda-head]")) {
+        markHead(card, button);
+      }
+      cards.push(card);
+    }
+
+    cards = parkExtraChats(onScreen(cards));
+    cards.forEach((card, i) => {
+      card.style.setProperty("--adda-index", i);
+      card.style.setProperty("--adda-count", cards.length);
+
+      markField(card);
+      if (!scrollers.get(card)?.isConnected) {
+        const scroller = findScroller(card);
+        if (scroller) {
+          followEnd(scroller);
+          scroller.setAttribute("data-adda-list", "");
+          stretch(card, scroller);
+          scrollers.set(card, scroller);
+        }
+      }
+      if (scrollers.has(card)) markFoot(card, scrollers.get(card));
+      const expectedTop = 68 + ((innerHeight - 68) / cards.length) * i; // 56px header, 12px gap
+      if (Math.abs(card.getBoundingClientRect().top - expectedTop) > 2) liftAncestors(card);
+    });
+
+    root.toggleAttribute("data-adda-chatting", cards.length > 0);
+  }
+
+  // ---------- Message bubbles ----------
+
+  let seenText = new WeakSet();
+
+  function clearBubbles() {
+    document.querySelectorAll("[data-adda-bubble]").forEach((el) => el.removeAttribute("data-adda-bubble"));
+    document.querySelectorAll("[data-adda-status]").forEach((el) => el.removeAttribute("data-adda-status"));
+    document.querySelectorAll("[data-adda-note]").forEach((el) => el.removeAttribute("data-adda-note"));
+    seenText = new WeakSet();
+  }
+
+  // ---------- Sent, delivered, seen ----------
+
+  const STATUS = /^(?:message )?(sending|sent|delivered|seen)\b/i;
+
+  // Facebook often shows the status as a tiny icon whose name is only in its
+  // label. Put that name next to the icon. Status it writes as text is a note.
+  // In a group every person who has seen a message gets a tiny picture. One
+  // label for the whole line: two names, or a count when there are more.
+  function joinSeen(found, seen) {
+    const lines = [];
+    for (const item of seen) {
+      item.r = item.host.getBoundingClientRect();
+      item.middle = item.r.top + item.r.height / 2;
+      const line = lines.find((l) => Math.abs(l[0].middle - item.middle) < 8);
+      if (line) line.push(item);
+      else lines.push([item]);
+    }
+    for (const line of lines) {
+      line.sort((a, b) => a.r.left - b.r.left);
+      let box = line[0].host.parentElement;
+      while (box.parentElement && !line.every((item) => box.contains(item.host))) box = box.parentElement;
+      // Facebook sums up the people it has no room for as "+3".
+      const more = line.length > 1 && [...box.querySelectorAll("*")].find((el) => !el.firstElementChild && /^\+\d+$/.test(el.textContent.trim()));
+      const count = line.length + (more ? Number(more.textContent.trim().slice(1)) : 0);
+      const moreIsFirst = more && more.getBoundingClientRect().left < line[0].r.left;
+      const names = line.map((item) => item.who);
+      found.set(moreIsFirst ? more : line[0].host, `Seen by ${count > 2 ? count : names.join(", ")}`);
+    }
+  }
+
+  function markStatus(list) {
+    const found = new Map();
+    const seen = [];
+    for (const el of list.querySelectorAll("[aria-label], [title], img[alt], svg > title")) {
+      if (el.closest("[data-adda-bubble]")) continue;
+      const isTitle = el.localName === "title";
+      const name = isTitle ? el.textContent : el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("alt") || "";
+      const word = name.trim().match(STATUS)?.[1];
+      if (!word) continue;
+      const icon = isTitle ? el.parentElement : el;
+      const r = icon.getBoundingClientRect();
+      if (!r.width || r.width > 40 || r.height > 24 || icon.textContent.trim().length > (isTitle ? name.trim().length : 0)) continue;
+      const host = icon instanceof HTMLElement && icon.localName !== "img" ? icon : icon.parentElement;
+      if ([...found.keys(), ...seen.map((s) => s.host)].some((h) => h.contains(host) || host.contains(h))) continue;
+      // "Seen" alone could be read as "you have seen it", so say who.
+      const names = name.trim().match(/^seen by (.+)/i)?.[1].split(/\s+/) ?? [];
+      const who = names.find((n) => !/^(md|mst|mohammad|mohammed|muhammad|mr|mrs|ms|dr)\.?$/i.test(n)) ?? names[0] ?? "them";
+      if (/seen/i.test(word)) seen.push({ host, who });
+      else found.set(host, word[0].toUpperCase() + word.slice(1).toLowerCase());
+    }
+    joinSeen(found, seen);
+    for (const el of list.querySelectorAll("[data-adda-status]")) {
+      if (!found.has(el)) el.removeAttribute("data-adda-status");
+    }
+    found.forEach((word, el) => setAttr(el, "data-adda-status", word));
+  }
+
+  // Small lines such as "Sent 1m ago" or the time are not messages.
+  function isNote(text) {
+    let el = text;
+    while (el.firstElementChild && ![...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.data.trim())) {
+      el = el.firstElementChild;
+    }
+    return parseFloat(getComputedStyle(el).fontSize) < 14;
+  }
+
+  function roomColor() {
+    const hex = getComputedStyle(root).getPropertyValue("--adda-room").trim();
+    return `rgb(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+  }
+
+  function hasFill(cs) {
+    if (cs.backgroundImage !== "none") return true;
+    return cs.backgroundColor !== "transparent" && !/,\s*0\)$/.test(cs.backgroundColor);
+  }
+
+  function markBubbles(list) {
+    const room = roomColor();
+    for (const text of list.querySelectorAll('[dir="auto"]')) {
+      if (seenText.has(text)) continue;
+      const lane = (text.closest('[role="row"]') || list).getBoundingClientRect();
+      if (!lane.width || !text.getBoundingClientRect().width) continue;
+      seenText.add(text);
+      if (!text.closest("[data-adda-bubble]") && isNote(text)) {
+        text.setAttribute("data-adda-note", "");
+        continue;
+      }
+      let el = text;
+      for (let depth = 0; depth < 7 && el && el !== list; depth++, el = el.parentElement) {
+        if (el.hasAttribute("data-adda-bubble")) break;
+        const r = el.getBoundingClientRect();
+        if (r.width > lane.width * 0.92) break;
+        const cs = getComputedStyle(el);
+        // Rows are painted in the panel color. That is not a bubble.
+        if (!hasFill(cs) || (cs.backgroundImage === "none" && cs.backgroundColor === room)) continue;
+        const mine = lane.right - r.right < r.left - lane.left;
+        el.setAttribute("data-adda-bubble", mine ? "mine" : "theirs");
+        break;
+      }
+      // Checked last, so a real message that says "sent" stays a bubble.
+      if (!text.closest("[data-adda-bubble]") && STATUS.test(text.textContent.trim())) text.setAttribute("data-adda-note", "");
+    }
+  }
+
+  function updateBubbles() {
+    if (!settings.on) return;
+    for (const card of document.querySelectorAll("[data-adda-chat]")) {
+      const list = scrollers.get(card);
+      if (!list || !shown.has(card)) continue;
+      markBubbles(list);
+      markStatus(list);
+      AddaUnread.track(card, list);
+    }
+    AddaUnread.sweep();
+    if (location.pathname.startsWith("/messages")) {
+      document.querySelectorAll('[role="main"] [role="row"]').forEach(markBubbles);
+    }
+  }
+
+  // ---------- Menus ----------
+
+  function partForLink(link) {
+    let url;
+    try {
+      url = new URL(link.href, location.href);
+    } catch {
+      return "extra";
+    }
+    if (!/(^|\.)facebook\.com$/.test(url.hostname)) return "extra";
+    const path = url.pathname;
+    if (/^\/(reel|reels|watch)(\/|$)/.test(path)) return "reels";
+    if (/^\/(marketplace|gaming|games)(\/|$)/.test(path)) return "market";
+    if (/^\/(friends|saved)(\/|$)/.test(path)) return "keep";
+    if (/^\/groups\/?(feed\/?)?$/.test(path)) return "keep";
+    if (path === "/") return "keep";
+    return "extra";
+  }
+
+  const menuItem = (el) => {
+    const li = el.closest("li");
+    return li && !li.querySelector("li") ? li : el;
+  };
+
+  function updateMenus() {
+    for (const link of document.querySelectorAll('[role="banner"] [role="navigation"] a[href]')) {
+      const part = partForLink(link);
+      if (part === "reels" || part === "market") setAttr(menuItem(link), "data-adda-part", part);
+    }
+
+    for (const nav of document.querySelectorAll('[role="navigation"]')) {
+      if (nav.closest('[role="banner"]')) continue;
+      // Groups, Friends and others have their own sidebars. Leave those alone.
+      const isHomeMenu =
+        location.pathname === "/" && !!nav.querySelector('a[href*="/friends"]') && !!nav.querySelector('a[href*="/groups"]');
+      nav.toggleAttribute("data-adda-nav", isHomeMenu);
+      if (!isHomeMenu) {
+        nav.querySelectorAll("[data-adda-part]").forEach((el) => el.removeAttribute("data-adda-part"));
+        continue;
+      }
+      const links = [...nav.querySelectorAll("a[href]")];
+      links.forEach((link, i) => {
+        // The first entry is always the person's own profile.
+        setAttr(menuItem(link), "data-adda-part", i === 0 ? "keep" : partForLink(link));
+      });
+      for (const button of nav.querySelectorAll('[role="button"]')) {
+        if (!button.closest("a") && !button.querySelector("a") && !button.closest('[data-adda-part="keep"]')) {
+          setAttr(menuItem(button), "data-adda-part", "extra");
+        }
+      }
+    }
+  }
+
+  // ---------- Feed ----------
+
+  function distinct(scope, selector, key) {
+    return new Set([...scope.querySelectorAll(selector)].map(key).filter(Boolean)).size;
+  }
+
+  const linkPath = (a) => a.pathname;
+  const storyOwner = (a) => a.pathname.split("/")[2];
+  const reelId = (a) => a.pathname.match(/^\/reel\/(\d+)/)?.[1];
+
+  // Grow to the wrapper that holds only this element, so no empty gap stays.
+  function outerWrapper(el, stop) {
+    while (el.parentElement && el.parentElement !== stop && !el.parentElement.matches('[role="main"], [role="complementary"]')) {
+      const siblings = [...el.parentElement.children].filter((c) => c !== el && c.getBoundingClientRect().height > 1);
+      if (siblings.length) break;
+      el = el.parentElement;
+    }
+    return el;
+  }
+
+  function updateFeed() {
+    if (location.pathname !== "/") return;
+    const main = document.querySelector('[role="main"]');
+    if (!main) return;
+
+    // The story row above the feed is not a feed unit.
+    for (const link of main.querySelectorAll('a[href*="/stories/"]')) {
+      if (link.closest(`[data-adda-part], ${FEED_UNIT}`)) continue;
+      let row = link;
+      while (row && row !== main && distinct(row, 'a[href*="/stories/"]', linkPath) < 3) row = row.parentElement;
+      if (!row || row === main || row.querySelector(FEED_UNIT)) continue;
+      const r = row.getBoundingClientRect();
+      if (r.height > 0 && r.height <= 330) setAttr(outerWrapper(row, main), "data-adda-part", "stories");
+    }
+
+    const hasTopRow = [...main.querySelectorAll('[data-adda-part="stories"]')].some((el) => !el.closest(FEED_UNIT));
+
+    for (const unit of main.querySelectorAll(FEED_UNIT)) {
+      // A second story row is only a repeat when there is one above the feed.
+      if (unit.dataset.addaPart === "stories" && hasTopRow) setAttr(unit, "data-adda-part", "stories-repeat");
+      if (unit.closest("[data-adda-part]")) continue;
+      if (distinct(unit, 'a[href*="/stories/"]', storyOwner) >= 3) {
+        setAttr(unit, "data-adda-part", hasTopRow ? "stories-repeat" : "stories");
+      }
+      else if (distinct(unit, 'a[href*="/reel/"]', reelId) >= 3) setAttr(unit, "data-adda-part", "reels");
+      else if (unit.querySelectorAll('[role="button"][aria-label^="Add friend" i]').length >= 3) {
+        setAttr(unit, "data-adda-part", "suggest");
+      }
+    }
+  }
+
+  function updateRightSide() {
+    for (const side of document.querySelectorAll('[role="complementary"]')) {
+      side.toggleAttribute("data-adda-contacts", location.pathname === "/");
+      if (location.pathname !== "/") continue;
+      const ad = side.querySelector('a[rel*="nofollow"][target="_blank"], a[aria-label="Advertiser"]');
+      if (!ad || ad.closest("[data-adda-part]")) continue;
+      // The ad box is the largest wrapper with a single heading of its own.
+      let box = ad;
+      while (box.parentElement !== side && box.parentElement.querySelectorAll("h2, h3").length <= 1) box = box.parentElement;
+      if (box.querySelector("h2, h3")) setAttr(box, "data-adda-part", "ads");
+    }
+  }
+
+  // ---------- Run on page changes ----------
+
+  let framePending = false;
+  let slowPending = false;
+
+  function fastPass() {
+    framePending = false;
+    updateChats();
+    updateBubbles();
+    updateMenus();
+  }
+
+  function slowPass() {
+    slowPending = false;
+    if (!settings.on) return;
+    updateFeed();
+    updateRightSide();
+  }
+
+  function schedule() {
+    if (!framePending) {
+      framePending = true;
+      requestAnimationFrame(fastPass);
+    }
+    if (!slowPending) {
+      slowPending = true;
+      setTimeout(slowPass, 250);
+    }
+  }
+
+  new MutationObserver(schedule).observe(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["aria-label"], // a status icon can change from sent to delivered
+  });
+  addEventListener("resize", schedule);
+  applySettings();
+
+  // ---------- Layout report ----------
+  // For fixing the design after Facebook changes something. Contains element
+  // types, sizes and colors only: no names, messages, links or photos.
+
+  const SAFE_WORDS = /^(close|minimi[sz]e|message|messages|start|stories|reels|home|new|choose|attach|marketplace|groups|friends|shortcuts|facebook)$/i;
+
+  function describe(el, depth, lines) {
+    if (depth > 40 || lines.length > 1500) return;
+    const r = el.getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    const label = (el.getAttribute("aria-label") || "").split(/\s/)[0];
+    const marks = [...el.attributes].filter((a) => a.name.startsWith("data-adda")).map((a) => `${a.name.slice(10)}=${a.value}`);
+    lines.push(
+      [
+        " ".repeat(depth) + el.tagName.toLowerCase(),
+        el.getAttribute("role") || "-",
+        label ? (SAFE_WORDS.test(label) ? label : "*") : "-",
+        `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`,
+        cs.position,
+        cs.display + (cs.display.includes("flex") ? ":" + cs.flexDirection : ""),
+        cs.overflowY,
+        cs.backgroundColor + (cs.backgroundImage !== "none" ? "+image" : ""),
+        marks.join(" "),
+      ].join(" | ")
+    );
+    if (el.tagName.toLowerCase() === "svg") return;
+    for (const child of el.children) describe(child, depth + 1, lines);
+  }
+
+  chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+    if (message !== "adda-report") return;
+    const lines = [`window ${innerWidth}x${innerHeight}, dark ${root.classList.contains("__fb-dark-mode")}, ${JSON.stringify(settings)}`];
+    const targets = [
+      ...document.querySelectorAll("[data-adda-chat]"),
+      ...[...document.querySelectorAll(CLOSE_CHAT)].filter((b) => !b.closest("[data-adda-chat]")).map((b) => {
+        let el = b;
+        for (let i = 0; i < 10 && el.parentElement !== document.body; i++) el = el.parentElement;
+        return el;
+      }),
+      ...document.querySelectorAll('[role="navigation"]'),
+    ];
+    for (const el of targets) {
+      lines.push("----");
+      describe(el, 0, lines);
+    }
+    lines.push("---- status words and icons, last 12");
+    const spots = [...document.querySelectorAll("[data-adda-list] :is([aria-label], [title], title, [data-adda-note])")];
+    const words = spots
+      .map((el) => {
+        const text = el.getAttribute("aria-label") || el.getAttribute("title") || el.textContent;
+        const word = text.trim().match(STATUS)?.[1];
+        return word && `${el.localName}: ${word}${el.hasAttribute("data-adda-note") ? " (written by Facebook)" : ""}`;
+      })
+      .filter(Boolean);
+    lines.push(...words.slice(-12), "---- what the page knows");
+    document.addEventListener("adda-probe-result", (e) => lines.push(String(e.detail)), { once: true });
+    document.dispatchEvent(new CustomEvent("adda-probe"));
+    reply(lines.join("\n"));
+  });
+})();
