@@ -142,6 +142,117 @@ html[data-adda-panel="on"] {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M7.1 11h9.8l-1.1 9.2H8.2z' fill='%23ffb95c'/%3E%3Cpath d='M10 4.6c-1-1.2 1-1.9 0-3.2M14 4.6c-1-1.2 1-1.9 0-3.2' fill='none' stroke='%23ffb95c' stroke-width='1.5' stroke-linecap='round'/%3E%3Cpath d='M5.8 7h12.4l-1.7 14.5h-9z' fill='none' stroke='%23f2efe9' stroke-width='1.6' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
+/* ---------- Table: chats side by side ---------- */
+
+/* content.js works out the seats: open chats in the middle, folded ones in a
+   column on the right. */
+[data-adda-chat][data-adda-seat] {
+  right: auto !important;
+  left: var(--adda-left) !important;
+  width: var(--adda-seat-width) !important;
+  transform-origin: 50% 100%;
+  transition: left 260ms cubic-bezier(0.3, 0.9, 0.3, 1), top 260ms cubic-bezier(0.3, 0.9, 0.3, 1), clip-path 260ms cubic-bezier(0.3, 0.9, 0.3, 1) !important;
+}
+
+/* Cut to the avatar and name. The messages stay laid out. 240px is SEAT_SIDE
+   in content.js. */
+[data-adda-chat][data-adda-seat="side"][data-adda-folded] {
+  clip-path: inset(0 calc(100% - 240px) calc(100% - var(--adda-fold)) 0 round 32px) !important;
+}
+
+[data-adda-seat="side"] > .adda-fold {
+  right: auto;
+  width: 240px;
+}
+
+[data-adda-seat="side"] > .adda-fold > span {
+  min-width: 0;
+  padding: 0 16px 0 12px;
+  /* Only the glass, so the name has room. The words stay in the label. */
+  font-size: 0;
+}
+
+/* Points towards the middle. */
+[data-adda-seat="side"] > .adda-fold > span::after {
+  margin-top: 0;
+  transform: rotate(-45deg);
+}
+
+/* Room for the fold button after Facebook's own buttons. */
+[data-adda-seat="open"] [data-adda-head] {
+  padding-right: 48px !important;
+}
+
+.adda-tuck {
+  position: absolute;
+  top: 14px;
+  right: 8px;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+
+[data-adda-seat="open"] > .adda-tuck {
+  display: flex;
+}
+
+.adda-tuck::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  margin-left: -4px;
+  border: solid var(--adda-muted);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+
+.adda-tuck:hover::before {
+  border-color: var(--adda-accent);
+}
+
+.adda-tuck:focus-visible {
+  outline: 2px solid var(--adda-accent);
+}
+
+/* Facebook's Messenger popup, kept open, and the still copy that covers for it.
+   8px and 360px are INBOX_END in content.js. */
+html[data-adda="on"][data-adda-table="inbox"] :is([data-adda-inbox], [data-adda-inbox-copy]) {
+  position: fixed !important;
+  top: 72px !important;
+  bottom: auto !important;
+  left: 8px !important;
+  right: auto !important;
+  z-index: 2;
+  width: 360px !important;
+  height: calc(100vh - 88px) !important;
+  max-height: none !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  transform: none !important;
+  visibility: visible !important;
+  background: var(--adda-room) !important;
+  border-radius: 32px !important;
+}
+
+/* The empty box the list came out of. It would cover the top bar. */
+html[data-adda="on"][data-adda-table="inbox"] [data-adda-inbox-shell="box"] {
+  visibility: hidden !important;
+}
+
+/* The menu and the note about the feed would show around the chats. */
+html[data-adda="on"][data-adda-table] [data-adda-nav],
+html[data-adda="on"][data-adda-table][data-adda-chatting] [data-adda-home]::before {
+  visibility: hidden !important;
+}
+
 [data-adda-chat][data-adda-parked] {
   display: none !important;
 }

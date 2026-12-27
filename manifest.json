@@ -37,6 +37,16 @@
         "https://www.facebook.com/*"
       ],
       "js": [
+        "src/content/pin.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.facebook.com/*"
+      ],
+      "js": [
         "src/content/probe.js"
       ],
       "run_at": "document_idle",

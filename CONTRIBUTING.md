@@ -24,6 +24,7 @@ Check these on Facebook with a real chat:
 
 - One chat, two chats, and opening a third
 - Switching between the open chat and a folded one
+- With the feed hidden: the Messenger list stays on the left (also after opening a chat from it, or the notifications), typing is not interrupted, chats side by side, folding and unfolding, and typing in one while another gets a message (it must not show "Seen")
 - A new message in a folded chat: it is counted, and the other person does not see "Seen"
 - Sending and receiving a message
 - Bangla and English messages

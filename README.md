@@ -19,6 +19,7 @@ It has no server, no account and no tracking. Everything runs in your browser.
 ## Features
 
 - **One big chat, the rest folded.** The open chat fills the side of the window. Others fold to a single line above it. Click one to switch. Choose how many stay on screen, from 1 to 3.
+- **A table for chats.** With the feed hidden, open chats sit side by side in the middle of the home page. Fold any of them to the right with the arrow in its header. Wide windows also keep the Messenger list open on the left. Narrow windows keep the side panel.
 - **Seen when you decide.** An open chat is not marked as seen until you click its message box or press **Mark as seen**.
 - **The tea glass.** A full glass means something new is waiting, an empty one means you have read it all. It works on folded chats too, and Adda remembers it after a refresh.
 - **A quieter page.** Pick **Calm** to hide Reels, Marketplace, suggestions and side ads, **Chat only** to hide the feed as well, or make your own mix.
@@ -79,6 +80,7 @@ src/
   content/
     content.js           Finds parts of the page, marks them for the CSS, folds chats
     unread.js            Holds back "seen" and shows the unread status
+    pin.js               Keeps the Messenger list open on the left
     probe.js             Extra details for the layout report
   popup/                 Settings window
   shared/settings.js     Default settings

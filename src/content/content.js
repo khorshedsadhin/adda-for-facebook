@@ -72,7 +72,9 @@
   function releaseChat(card) {
     AddaUnread.forget(card);
     unfold(card);
-    card.querySelector(":scope > .adda-fold")?.remove();
+    card.querySelectorAll(":scope > :is(.adda-fold, .adda-tuck)").forEach((el) => el.remove());
+    tucked.delete(card);
+    unseat(card);
     if (openCard === card) openCard = null;
     const names = ["data-adda-chat", "data-adda-field", "data-adda-col", "data-adda-fill", "data-adda-head", "data-adda-plain", "data-adda-list", "data-adda-foot"];
     for (const name of names) {
@@ -89,9 +91,11 @@
   }
 
   function releaseAllChats() {
+    releaseInbox();
     document.querySelectorAll("[data-adda-chat]").forEach(releaseChat);
     document.querySelectorAll("[data-adda-lift]").forEach((el) => el.removeAttribute("data-adda-lift"));
     root.removeAttribute("data-adda-chatting");
+    root.removeAttribute("data-adda-table");
   }
 
   function liftAncestors(card) {
@@ -211,12 +215,13 @@
     }
   }
 
-  // ---------- One open chat, the rest folded ----------
+  // ---------- Which chats are folded ----------
 
   const lastUsed = new WeakMap(); // chat card -> order of last use
   let useCount = 0;
   let openCard = null;
   const parkTried = new WeakSet();
+  const tucked = new WeakSet(); // folded by hand in the table layout
 
   // Did the person just ask for a chat? A click in the page or in the list of
   // minimized chats counts. Typing in another chat does not.
@@ -235,6 +240,7 @@
 
   function openChat(card) {
     openCard = card;
+    tucked.delete(card);
     lastUsed.set(card, ++useCount);
     schedule();
   }
@@ -244,12 +250,19 @@
     (e) => {
       const card = e.target instanceof Element && e.target.closest("[data-adda-chat]");
       if (!card) return;
-      if (e.target.closest(".adda-fold")) return e.stopImmediatePropagation();
+      if (e.target.closest(".adda-fold, .adda-tuck")) return e.stopImmediatePropagation();
       // AddaUnread has already turned away focus that Facebook moved by itself.
       if (document.activeElement === e.target) openChat(card);
     },
     true
   );
+
+  function tuck(card) {
+    tucked.add(card);
+    fold(card);
+    card.querySelector(":scope > .adda-fold").focus();
+    schedule();
+  }
 
   // Facebook must not notice a click on a folded chat. It would put the cursor
   // in the message box, and that marks the chat as seen.
@@ -257,10 +270,12 @@
     addEventListener(
       type,
       (e) => {
-        const button = e.target instanceof Element && e.target.closest(".adda-fold");
+        const button = e.target instanceof Element && e.target.closest(".adda-fold, .adda-tuck");
         if (!button) return;
         e.stopImmediatePropagation();
-        if (type === "click") openChat(button.parentElement);
+        if (type !== "click") return;
+        if (button.classList.contains("adda-tuck")) tuck(button.parentElement);
+        else openChat(button.parentElement);
       },
       true
     );
@@ -326,6 +341,290 @@
     return cards.filter((card) => !card.hasAttribute("data-adda-parked"));
   }
 
+  // ---------- Table layout ----------
+
+  // With the feed hidden, the home page has room for the chats side by side in
+  // the middle. Folded ones wait on the right.
+  const SEAT_GAP = 12;
+  const SEAT_RAIL = 72; // Facebook's column of minimized chats
+  const SEAT_SIDE = 240; // a folded chat, also in layout.css
+  const SEAT_MIN = 300;
+  const INBOX_END = 8 + 360; // the right edge of the Messenger list, also in layout.css
+
+  // The width of one seat, or 0 when the chats stay in the side panel. It is
+  // never wider than that panel and does not change when chats are folded. With
+  // room for it, the Messenger list takes the left side.
+  function seats() {
+    const none = { width: 0, inbox: false };
+    if (!settings.feed || location.pathname !== "/") return none;
+    const room = root.clientWidth;
+    const count = settings.maxChats;
+    const rail = innerWidth > 1500 ? 72 : 12; // as --adda-rail and --adda-panel-width in layout.css
+    const panel = Math.min(440, Math.max(328, (room - 680) / 2 - rail - 24));
+    const fit = (space, n) => Math.floor((space - SEAT_GAP * (n - 1)) / n);
+    const side = SEAT_RAIL + SEAT_SIDE + SEAT_GAP; // the folded column
+    // All chats open, or all but one next to the folded column.
+    const widest = (left, right) => Math.min(panel, fit(room - left - SEAT_RAIL, count), count > 1 ? fit(room - left - right, count - 1) : Infinity);
+    const beside = widest(INBOX_END + SEAT_GAP, side);
+    if (beside >= SEAT_MIN && !inboxFailed) return { width: beside, inbox: true };
+    const width = widest(SEAT_RAIL, side + side - SEAT_RAIL);
+    return width >= SEAT_MIN ? { width, inbox: false } : none;
+  }
+
+  // Where the first open chat goes, so that they are in the middle of the free
+  // space: between the list, if it is there, and the folded chats, if any.
+  function firstSeat(open, folded, width, inbox) {
+    const room = root.clientWidth;
+    const total = open * width + (open - 1) * SEAT_GAP;
+    const from = inbox ? INBOX_END : 0;
+    const to = inbox && folded ? room - SEAT_RAIL - SEAT_SIDE : room;
+    return Math.min((from + to - total) / 2, room - SEAT_RAIL - total);
+  }
+
+  // ---------- Messenger list on the left ----------
+
+  // This is Facebook's own "Chats" popup, moved. pin.js keeps it from closing
+  // on a press elsewhere. Facebook still closes it when a chat is picked from
+  // it, so then it is opened again, with a still copy in its place meanwhile.
+  const INBOX_SEARCH = 'input[aria-label="Search Messenger" i], input[placeholder="Search Messenger" i]';
+  const INBOX_BUTTON = '[role="banner"] [role="button"][aria-label^="Messenger" i]';
+  const INBOX_LOADING = 2000;
+  let inboxOpenedAt = -Infinity;
+  let inboxLoading = false;
+  let inboxTries = 0;
+  let inboxSeen = false;
+  let inboxFailed = false; // it never showed up: keep the chats centered instead
+  let inboxReturn = null; // { box, range }: where the cursor was before opening
+  let inboxTimer = 0;
+  let inboxList = null;
+  let inboxScroller = null;
+  let inboxTop = 0; // how far the list was scrolled
+  let inboxCopy = null;
+  let lastKey = -Infinity;
+
+  addEventListener("keydown", () => (lastKey = performance.now()), true);
+  addEventListener("scroll", (e) => e.target === inboxScroller && (inboxTop = inboxScroller.scrollTop), true);
+
+  function returnCursor() {
+    if (!inboxReturn?.box.isConnected) return;
+    const { box, range } = inboxReturn;
+    inboxReturn = null;
+    box.focus();
+    if (!range?.startContainer.isConnected) return;
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }
+
+  // Facebook moves the cursor into the popup it opens, a moment later. Give it
+  // back, unless the person has done something since.
+  addEventListener(
+    "focusin",
+    (e) => {
+      if (performance.now() - inboxOpenedAt > INBOX_LOADING || lastTouch > inboxOpenedAt || !(e.target instanceof Element)) return;
+      const popup = e.target.closest('[data-adda-inbox], [data-adda-inbox-shell], [role="dialog"]');
+      if (!e.target.matches(INBOX_SEARCH) && !popup?.querySelector(INBOX_SEARCH)) return;
+      e.target.blur();
+      returnCursor();
+    },
+    true
+  );
+
+  function findInbox() {
+    for (const input of document.querySelectorAll(INBOX_SEARCH)) {
+      if (input.closest('[data-adda-chat], [data-adda-inbox-copy], [role="main"]')) continue;
+      for (let el = input.parentElement; el && el !== document.body; el = el.parentElement) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 420) break;
+        if (r.width >= 300 && r.height >= 400) return el;
+      }
+    }
+    return null;
+  }
+
+  // The popup's own box stays behind on the right when the list moves out of
+  // it. Some wrappers in between have no size, so look past those. They are
+  // marked too, for pin.js, but only a real box is hidden: Facebook's other
+  // popups can share the rest.
+  function markInboxShells(inner) {
+    let changed = false;
+    for (let el = inner.parentElement; el && el !== document.body; el = el.parentElement) {
+      const r = el.getBoundingClientRect();
+      if (r.width > 480 || el.matches('[role="banner"]') || el.querySelector(INBOX_BUTTON)) break;
+      const kind = r.width >= 100 && r.height >= 300 ? "box" : "";
+      const old = el.getAttribute("data-adda-inbox-shell");
+      if (old === kind || old === "box") continue;
+      el.setAttribute("data-adda-inbox-shell", kind);
+      changed = true;
+    }
+    return changed;
+  }
+
+  function markInbox(list) {
+    const isNew = !list.hasAttribute("data-adda-inbox");
+    const changed = markInboxShells(list);
+    if (isNew) list.setAttribute("data-adda-inbox", "");
+    if (isNew || changed) document.dispatchEvent(new CustomEvent("adda-pin"));
+  }
+
+  // Until it has loaded, the popup that Adda opened cannot be recognized by its
+  // search box. Keep it out of sight, or it would flash on the right.
+  function hideLoading() {
+    if (!inboxLoading || lastTouch > inboxOpenedAt || performance.now() - inboxOpenedAt > INBOX_LOADING) return;
+    for (const el of document.querySelectorAll('[role="dialog"]')) {
+      if (el.closest("[data-adda-chat], [data-adda-inbox-copy]") || el.querySelector(CLOSE_CHAT) || !el.offsetHeight) continue;
+      if (el.getBoundingClientRect().width > 480) continue;
+      markInboxShells(el);
+      el.setAttribute("data-adda-inbox-shell", "box");
+    }
+  }
+
+  // The list is already there, so the Messenger button would only close it.
+  // It goes to the search box of the list instead.
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "keydown", "keyup"]) {
+    addEventListener(
+      type,
+      (e) => {
+        if (!e.isTrusted || !(e.target instanceof Element) || !e.target.closest(INBOX_BUTTON)) return;
+        if (e instanceof KeyboardEvent && e.key !== "Enter" && e.key !== " ") return;
+        if (!document.querySelector("[data-adda-inbox], [data-adda-inbox-copy]")) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (type === "click" || type === "keydown") document.querySelector("[data-adda-inbox]")?.querySelector(INBOX_SEARCH)?.focus();
+      },
+      true
+    );
+  }
+
+  function unmarkInbox() {
+    for (const el of document.querySelectorAll("[data-adda-inbox-shell]")) el.removeAttribute("data-adda-inbox-shell");
+    for (const list of document.querySelectorAll("[data-adda-inbox]")) {
+      for (const name of ["data-adda-inbox", "data-adda-col", "data-adda-fill"]) {
+        list.removeAttribute(name);
+        list.querySelectorAll(`[${name}]`).forEach((el) => el.removeAttribute(name));
+      }
+    }
+    inboxScroller = null;
+  }
+
+  // Stands in for the list while Facebook builds a new one.
+  function showCopy() {
+    if (!inboxList || inboxCopy) return;
+    const copy = inboxList.cloneNode(true);
+    inboxList = null;
+    copy.removeAttribute("data-adda-inbox");
+    copy.setAttribute("data-adda-inbox-copy", "");
+    copy.setAttribute("aria-hidden", "true");
+    copy.inert = true;
+    document.body.append(copy);
+    const scroller = findScroller(copy);
+    if (scroller) {
+      stretch(copy, scroller);
+      scroller.scrollTop = inboxTop;
+    }
+    inboxCopy = copy;
+    setTimeout(() => inboxCopy === copy && hideCopy(), 5000);
+  }
+
+  function hideCopy() {
+    inboxCopy?.remove();
+    inboxCopy = null;
+  }
+
+  // Another popup of Facebook's is open. Opening ours would close it.
+  function otherPopup() {
+    return [...document.querySelectorAll('[role="dialog"], [role="menu"]')].some(
+      (el) => !el.closest("[data-adda-chat], [data-adda-inbox-copy]") && !el.querySelector(CLOSE_CHAT) && el.offsetHeight > 0 && el.checkVisibility({ visibilityProperty: true })
+    );
+  }
+
+  function retryInbox(delay) {
+    clearTimeout(inboxTimer);
+    inboxTimer = setTimeout(schedule, delay);
+  }
+
+  function keepInbox() {
+    let list = document.querySelector("[data-adda-inbox]");
+    // Facebook can keep a closed popup on the page, hidden, or reuse its box.
+    if (!list || !list.offsetHeight || !list.querySelector(INBOX_SEARCH)) {
+      if (inboxList) showCopy();
+      unmarkInbox();
+      list = findInbox();
+    }
+    if (list) {
+      markInbox(list);
+      inboxSeen = true;
+      inboxLoading = false;
+      inboxTries = 0;
+      inboxList = list;
+      if (Math.abs(list.getBoundingClientRect().left - 8) > 2) liftAncestors(list);
+      if (!inboxScroller?.isConnected) {
+        inboxScroller = findScroller(list);
+        if (inboxScroller) {
+          stretch(list, inboxScroller);
+          if (inboxTop) inboxScroller.scrollTop = inboxTop;
+        }
+      }
+      if (inboxScroller) hideCopy();
+      return;
+    }
+    hideLoading();
+    const wait = Math.max(lastKey + 1000, lastTouch + 300, inboxLoading ? inboxOpenedAt + INBOX_LOADING : 0) - performance.now();
+    if (wait > 0) return retryInbox(wait + 20);
+    const button = document.querySelector(INBOX_BUTTON);
+    if (!button || button.getAttribute("aria-expanded") === "true" || otherPopup()) return retryInbox(1000);
+    if (inboxTries >= 3) {
+      if (!inboxSeen) {
+        inboxFailed = true;
+        schedule();
+      }
+      return;
+    }
+    inboxTries++;
+    inboxLoading = true;
+    inboxOpenedAt = performance.now();
+    const box = document.activeElement?.closest('[data-adda-chat] [role="textbox"]');
+    const selection = getSelection();
+    const range = box && selection.rangeCount && box.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null;
+    inboxReturn = box && { box, range };
+    // Facebook remembers what had the cursor and puts it back there when the
+    // popup closes. In a message box that would mark the chat as seen.
+    box?.blur();
+    button.click();
+    setTimeout(() => {
+      if (lastTouch < inboxOpenedAt && document.activeElement === document.body) returnCursor();
+    }, 600);
+    retryInbox(INBOX_LOADING + 100);
+  }
+
+  // Puts the popup back as Facebook had it, and closes it if it is still open.
+  function releaseInbox() {
+    const wasOpen = !!inboxList?.isConnected && inboxList.offsetHeight > 0;
+    clearTimeout(inboxTimer);
+    hideCopy();
+    inboxList = null;
+    if (document.querySelector("[data-adda-inbox], [data-adda-inbox-shell]")) unmarkInbox();
+    if (wasOpen) document.querySelector(INBOX_BUTTON)?.click();
+  }
+
+  function unseat(card) {
+    card.removeAttribute("data-adda-seat");
+    card.style.removeProperty("--adda-left");
+    card.style.removeProperty("--adda-seat-width");
+  }
+
+  function seat(card, kind, left, width) {
+    setAttr(card, "data-adda-seat", kind);
+    card.style.setProperty("--adda-left", `${Math.round(left)}px`);
+    card.style.setProperty("--adda-seat-width", `${width}px`);
+    if (card.querySelector(":scope > .adda-tuck")) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "adda-tuck";
+    button.setAttribute("aria-label", "Fold this chat to the side");
+    button.title = "Fold to the side";
+    card.append(button);
+  }
+
   // ---------- Which chats are on screen ----------
 
   // Facebook keeps minimized chats on the page, only hidden.
@@ -342,6 +641,7 @@
       if (isShown(card)) {
         if (!shown.has(card) && !parkTried.has(card)) {
           // Just opened or brought back.
+          tucked.delete(card);
           lastUsed.set(card, ++useCount);
           openedAt.set(card, useCount);
           fresh.push(card);
@@ -390,12 +690,22 @@
     }
 
     cards = parkExtraChats(onScreen(cards));
-    const folded = cards.filter((card) => card !== openCard);
+    const { width, inbox } = seats();
+    const folded = cards.filter((card) => (width ? tucked.has(card) : card !== openCard));
+    const open = cards.filter((card) => !folded.includes(card));
+    const start = firstSeat(open.length, folded.length, width, inbox);
     cards.forEach((card) => {
-      const isOpen = card === openCard;
-      const index = isOpen ? folded.length : folded.indexOf(card);
+      const isOpen = open.includes(card);
+      // In the side panel the open chat sits below the folded ones. At the table
+      // open chats share the top row and folded ones have a column of their own.
+      const index = isOpen ? (width ? 0 : folded.length) : folded.indexOf(card);
       card.style.setProperty("--adda-index", index);
-      card.style.setProperty("--adda-folded-count", folded.length);
+      card.style.setProperty("--adda-folded-count", width ? 0 : folded.length);
+      if (!width) {
+        unseat(card);
+        card.querySelector(":scope > .adda-tuck")?.remove();
+      } else if (isOpen) seat(card, "open", start + open.indexOf(card) * (width + SEAT_GAP), width);
+      else seat(card, "side", root.clientWidth - SEAT_RAIL - SEAT_SIDE, width);
 
       markField(card);
       if (!scrollers.get(card)?.isConnected) {
@@ -415,6 +725,12 @@
     });
 
     root.toggleAttribute("data-adda-chatting", cards.length > 0);
+    // With the list on the left the table stays set even with no chat open.
+    if (inbox) setAttr(root, "data-adda-table", "inbox");
+    else if (width && cards.length) setAttr(root, "data-adda-table", "");
+    else root.removeAttribute("data-adda-table");
+    if (inbox) keepInbox();
+    else releaseInbox();
   }
 
   // ---------- Message bubbles ----------
@@ -695,7 +1011,10 @@
     }
   }
 
-  new MutationObserver(schedule).observe(root, {
+  new MutationObserver(() => {
+    if (inboxLoading) hideLoading(); // before it is painted, not a frame later
+    schedule();
+  }).observe(root, {
     childList: true,
     subtree: true,
     attributes: true,
@@ -766,6 +1085,11 @@
         return el;
       }),
       ...document.querySelectorAll('[role="navigation"]'),
+      // With the wrappers it came out of.
+      ...[...document.querySelectorAll("[data-adda-inbox]")].map((el) => {
+        while (el.parentElement !== document.body && !el.parentElement.querySelector(INBOX_BUTTON)) el = el.parentElement;
+        return el;
+      }),
     ];
     for (const el of targets) {
       lines.push("----");
