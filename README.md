@@ -8,7 +8,7 @@ A browser extension that turns desktop Facebook into a dark, calm place to chat.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/manifest-v3-blue.svg)
-![Version 3.0.0](https://img.shields.io/badge/version-3.0.0-blue.svg)
+![Version 3.1.0](https://img.shields.io/badge/version-3.1.0-blue.svg)
 
 </div>
 
