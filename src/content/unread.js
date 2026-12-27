@@ -24,7 +24,7 @@ const AddaUnread = (() => {
 
   // ---------- Did the person do this, or Facebook? ----------
 
-  let lastAction = -Infinity;
+  const lastInside = new WeakMap(); // chat card -> the last action inside it
   let lastOutside = -Infinity; // the last action that was not inside a chat
   let quietUntil = 0;
   const refused = new WeakMap(); // box -> { times, at }: how often its own focus was refused lately
@@ -32,15 +32,19 @@ const AddaUnread = (() => {
   function noteAction(e) {
     if (!e.isTrusted) return; // clicks made by Adda or Facebook
     // Clicking around in posts never opens a chat.
-    if (e.target instanceof Element && e.target.closest('[aria-posinset], [role="article"], .adda-fold')) return;
-    if (!(e.target instanceof Element && e.target.closest(CARD))) lastOutside = performance.now();
-    lastAction = performance.now();
+    if (e.target instanceof Element && e.target.closest('[aria-posinset], [role="article"], .adda-fold, .adda-tuck')) return;
+    const card = e.target instanceof Element && e.target.closest(CARD);
+    if (card) lastInside.set(card, performance.now());
+    else lastOutside = performance.now();
   }
 
   // Typing in one chat does not open another.
   const byPerson = () => performance.now() - lastOutside < OPENED_BY_PERSON;
-  // Typing in one chat says nothing about a folded one or one that just appeared.
-  const wants = (box) => performance.now() - (box.closest(`${CARD}:not([data-adda-folded])`) ? lastAction : lastOutside) < OPENED_BY_PERSON;
+  // Typing in one chat says nothing about another one, open or folded.
+  const wants = (box) => {
+    const card = box.closest(`${CARD}:not([data-adda-folded])`);
+    return performance.now() - Math.max(lastOutside, lastInside.get(card) ?? -Infinity) < OPENED_BY_PERSON;
+  };
   const settling = () => performance.now() < Math.max(PAGE_START, quietUntil);
 
   function inChatPopup(box) {
