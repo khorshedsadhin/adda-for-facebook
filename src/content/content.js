@@ -98,7 +98,7 @@
     root.removeAttribute("data-adda-table");
   }
 
-  function liftAncestors(card) {
+  function liftAncestors(card, owner = "") {
     for (let el = card.parentElement; el && el !== document.body; el = el.parentElement) {
       const cs = getComputedStyle(el);
       const traps =
@@ -113,7 +113,7 @@
         cs.containerType !== "normal" ||
         cs.contentVisibility === "auto" ||
         /transform|filter|perspective/.test(cs.willChange);
-      if (traps) el.setAttribute("data-adda-lift", "");
+      if (traps) el.setAttribute("data-adda-lift", owner);
     }
   }
 
@@ -497,6 +497,9 @@
 
   function unmarkInbox() {
     for (const el of document.querySelectorAll("[data-adda-inbox-shell]")) el.removeAttribute("data-adda-inbox-shell");
+    // Facebook keeps the popup and places it with a transform. Left lifted, it
+    // would open partly outside the window.
+    for (const el of document.querySelectorAll('[data-adda-lift="inbox"]')) el.removeAttribute("data-adda-lift");
     for (const list of document.querySelectorAll("[data-adda-inbox]")) {
       for (const name of ["data-adda-inbox", "data-adda-col", "data-adda-fill"]) {
         list.removeAttribute(name);
@@ -556,7 +559,7 @@
       inboxLoading = false;
       inboxTries = 0;
       inboxList = list;
-      if (Math.abs(list.getBoundingClientRect().left - 8) > 2) liftAncestors(list);
+      if (Math.abs(list.getBoundingClientRect().left - 8) > 2) liftAncestors(list, "inbox");
       if (!inboxScroller?.isConnected) {
         inboxScroller = findScroller(list);
         if (inboxScroller) {
@@ -598,12 +601,14 @@
 
   // Puts the popup back as Facebook had it, and closes it if it is still open.
   function releaseInbox() {
-    const wasOpen = !!inboxList?.isConnected && inboxList.offsetHeight > 0;
+    const button = document.querySelector(INBOX_BUTTON);
+    const wasOpen = (!!inboxList?.isConnected && inboxList.offsetHeight > 0) || (inboxLoading && button?.getAttribute("aria-expanded") === "true");
     clearTimeout(inboxTimer);
     hideCopy();
     inboxList = null;
-    if (document.querySelector("[data-adda-inbox], [data-adda-inbox-shell]")) unmarkInbox();
-    if (wasOpen) document.querySelector(INBOX_BUTTON)?.click();
+    inboxLoading = false;
+    if (document.querySelector('[data-adda-inbox], [data-adda-inbox-shell], [data-adda-lift="inbox"]')) unmarkInbox();
+    if (wasOpen) button?.click();
   }
 
   function unseat(card) {
