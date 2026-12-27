@@ -4,11 +4,11 @@
 
 # Adda for Facebook
 
-A browser extension that turns desktop Facebook into a calm place to chat.
+A browser extension that turns desktop Facebook into a dark, calm place to chat.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Manifest V3](https://img.shields.io/badge/manifest-v3-blue.svg)
-![Version 2.0.0](https://img.shields.io/badge/version-2.0.0-blue.svg)
+![Version 3.0.0](https://img.shields.io/badge/version-3.0.0-blue.svg)
 
 </div>
 
@@ -18,11 +18,11 @@ It has no server, no account and no tracking. Everything runs in your browser.
 
 ## Features
 
-- **Full-height chat panel.** Up to two chats stay open beside the feed. Older ones are minimized, one click away.
+- **One big chat, the rest folded.** The open chat fills the side of the window. Others fold to a single line above it. Click one to switch. Choose how many stay on screen, from 1 to 3.
 - **Seen when you decide.** An open chat is not marked as seen until you click its message box or press **Mark as seen**.
-- **Unread status.** Each chat shows what is new, and remembers it after a refresh.
-- **A quieter page.** Hide stories, Reels, Marketplace, friend suggestions, extra menu items and the ads beside the feed.
-- **Readable Bangla.** Inter and Noto Sans Bengali are built in, with line height that suits Bangla text.
+- **The tea glass.** A full glass means something new is waiting, an empty one means you have read it all. It works on folded chats too, and Adda remembers it after a refresh.
+- **A quieter page.** Pick **Calm** to hide Reels, Marketplace, suggestions and side ads, **Chat only** to hide the feed as well, or make your own mix.
+- **Dark and round.** Pure black, with a warm light only on what is new or can be pressed. The Baloo Da 2 font is built in and suits both Bangla and English.
 
 ## Install
 
@@ -51,7 +51,8 @@ Facebook marks a chat as seen while its message box has focus. Adda takes focus 
 | You click the message box, press **Mark as seen**, or open a link or photo in the chat | Seen |
 | You open a chat from the Messenger list or the full Messenger page | Seen |
 | A message arrives within 4 seconds of your typing | Seen |
-| Facebook opens a chat by itself for a new message | Stays unseen, shows **New message** |
+| Facebook opens a chat by itself for a new message | Stays unseen and folded, shows **New message** |
+| You click a folded chat to open it | Stays unseen until you do one of the things in the first row |
 
 This relies on how Facebook behaves today, so do not count on it for anything important.
 
@@ -59,13 +60,13 @@ After a refresh, a chat Adda has not met before may say **May be unread**. Openi
 
 ## Privacy
 
-- Adda makes no network requests of its own. Its fonts are built in.
+- Adda makes no network requests of its own. Its font is built in.
 - It runs only on `www.facebook.com`, and its only permission is `storage`.
 - It stores your settings and which chats you have read, on your computer only. Chats are stored as short hashes, not as names or messages.
 
 ## Known limits
 
-- Facebook must be in dark mode. Light mode is not styled yet.
+- Adda has a dark look only, so Facebook must be in dark mode.
 - Facebook must be in English, because Adda finds some buttons by their labels.
 - Sponsored posts inside the feed are not hidden.
 - On narrow windows the chat panel can cover part of the feed.
@@ -76,7 +77,7 @@ After a refresh, a chat Adda has not met before may say **May be unread**. Openi
 manifest.json            Extension entry point
 src/
   content/
-    content.js           Finds parts of the page and marks them for the CSS
+    content.js           Finds parts of the page, marks them for the CSS, folds chats
     unread.js            Holds back "seen" and shows the unread status
     probe.js             Extra details for the layout report
   popup/                 Settings window
@@ -85,7 +86,7 @@ src/
     theme.css            Colors, type and shapes
     layout.css           Hidden parts, chat panel, message bubbles
 assets/
-  fonts/                 Embedded fonts and their license
+  fonts/                 Embedded font and its license
   icons/                 Extension icons
 ```
 
@@ -93,7 +94,7 @@ There is no build step. Edit a file, click reload on the extension card, then re
 
 ## If the layout breaks
 
-Facebook changes its page from time to time. Open Facebook with a chat open, click the Adda icon, choose **Copy layout report**, and paste it into a [new issue](https://github.com/khorshedsadhin/adda-for-facebook/issues/new/choose). The report has element types, sizes, colors and your Adda settings. It is made to leave out names and messages, but read it before you post it.
+Facebook changes its page from time to time. Open Facebook with a chat open and click the Adda icon. **Layout check** says what Adda could not find. Choose **Copy layout report**, and paste it into a [new issue](https://github.com/khorshedsadhin/adda-for-facebook/issues/new/choose). The report has element types, sizes, colors and your Adda settings. It is made to leave out names and messages, but read it before you post it.
 
 ## Contributing
 
@@ -101,6 +102,6 @@ Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## License
 
-The code is under the [MIT License](LICENSE). The embedded fonts are under the [SIL Open Font License](assets/fonts/FONT-LICENSE.txt).
+The code is under the [MIT License](LICENSE). The embedded font is under the [SIL Open Font License](assets/fonts/FONT-LICENSE.txt).
 
 Adda is an independent project. It is not made, endorsed or supported by Meta. Facebook and Messenger are trademarks of Meta Platforms, Inc.

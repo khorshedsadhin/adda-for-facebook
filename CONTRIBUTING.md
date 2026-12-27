@@ -23,6 +23,8 @@ There is nothing to install and no build step.
 Check these on Facebook with a real chat:
 
 - One chat, two chats, and opening a third
+- Switching between the open chat and a folded one
+- A new message in a folded chat: it is counted, and the other person does not see "Seen"
 - Sending and receiving a message
 - Bangla and English messages
 - Turning Adda off and on in the settings window

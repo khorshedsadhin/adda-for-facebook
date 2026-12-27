@@ -2,18 +2,25 @@
    design tokens, so it survives Facebook renaming its CSS classes. */
 
 html[data-adda="on"] {
-  --adda-ground: #000;
-  --adda-bar: #161617;
-  --adda-room: #161617;
-  --adda-surface: #1c1c1e;
-  --adda-raised: #2c2c2e;
-  --adda-line: #38383a;
-  --adda-text: #f5f5f7;
-  --adda-muted: #98989d;
-  --adda-accent: #2997ff;
-  --adda-mine: #0071e3;
-  --adda-theirs: #2c2c2e;
-  --adda-font: "SF Pro Text", "Adda Sans", "Segoe UI Variable Text", "Nirmala UI", sans-serif;
+  /* A room during a power cut: black, with candle light on what matters.
+     The accent marks only what is new or can be pressed. */
+  --adda-ground: #000000;
+  --adda-bar: #0d0d0d;
+  --adda-room: #161616;
+  --adda-surface: #161616;
+  --adda-raised: #272727;
+  --adda-line: #353535;
+  --adda-text: #f2efe9;
+  --adda-muted: #a8a39a;
+  --adda-accent: #ffb95c;
+  --adda-glow: rgba(255, 185, 92, 0.16);
+  --adda-mine: #f1e6d2;
+  --adda-mine-text: #17130c;
+  /* Sent items without text, such as voice messages, keep Facebook's white
+     icons, so they need a darker color than --adda-mine. */
+  --adda-mine-media: #54452f;
+  --adda-theirs: #272727;
+  --adda-font: "Adda Sans", "Nirmala UI", "Segoe UI", sans-serif;
 }
 
 /* ---------- Facebook tokens, dark mode ---------- */
@@ -53,9 +60,11 @@ html[data-adda="on"] .__fb-dark-mode {
   --accent: var(--adda-accent) !important;
   --blue-link: var(--adda-accent) !important;
   --primary-button-background: var(--adda-mine) !important;
-  --primary-deemphasized-button-background: rgba(41, 151, 255, 0.18) !important;
+  --primary-button-text: var(--adda-mine-text) !important;
+  --primary-button-icon: var(--adda-mine-text) !important;
+  --primary-deemphasized-button-background: var(--adda-glow) !important;
   --primary-deemphasized-button-text: var(--adda-accent) !important;
-  --highlight-bg: rgba(41, 151, 255, 0.18) !important;
+  --highlight-bg: var(--adda-glow) !important;
   --hover-overlay: rgba(255, 255, 255, 0.06) !important;
   --press-overlay: rgba(255, 255, 255, 0.1) !important;
 
@@ -68,7 +77,7 @@ html[data-adda="on"] .__fb-dark-mode {
   --mwp-message-row-background: var(--adda-room) !important;
   --messenger-reply-background: var(--adda-surface) !important;
   --chat-incoming-message-bubble-background-color: var(--adda-theirs) !important;
-  --chat-outgoing-message-bubble-background-color: var(--adda-mine) !important;
+  --chat-outgoing-message-bubble-background-color: var(--adda-mine-media) !important;
 
   --scroll-thumb: var(--adda-line) !important;
 }
@@ -78,11 +87,11 @@ html[data-adda="on"] .__fb-dark-mode {
 html[data-adda="on"],
 html[data-adda="on"] .__fb-dark-mode,
 html[data-adda="on"] .__fb-light-mode {
-  --card-corner-radius: 18px !important;
-  --dialog-corner-radius: 20px !important;
-  --button-corner-radius: 18px !important;
-  --nav-list-cell-corner-radius: 12px !important;
-  --list-cell-corner-radius: 12px !important;
+  --card-corner-radius: 28px !important;
+  --dialog-corner-radius: 28px !important;
+  --button-corner-radius: 22px !important;
+  --nav-list-cell-corner-radius: 24px !important;
+  --list-cell-corner-radius: 20px !important;
 }
 
 /* ---------- Type ---------- */
@@ -92,9 +101,7 @@ html[data-adda="on"] body *:not(code, pre, code *, pre *) {
   font-family: var(--adda-font) !important;
 }
 
-/* SF is set slightly tight at reading sizes. */
 html[data-adda="on"] body {
-  letter-spacing: -0.011em;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -108,7 +115,8 @@ html[data-adda="on"] :is(
 }
 
 html[data-adda="on"] ::selection {
-  background: rgba(41, 151, 255, 0.4);
+  background: var(--adda-accent);
+  color: var(--adda-mine-text);
 }
 
 /* ---------- Header ---------- */

@@ -4,6 +4,8 @@ const ADDA_DEFAULTS = {
   on: true,
   panel: true,
   hold: true,
+  maxChats: 2, // how many chats stay on screen: one open, the rest folded
+  feed: false,
   stories: false,
   reels: true,
   market: true,
@@ -12,4 +14,4 @@ const ADDA_DEFAULTS = {
   ads: true,
 };
 
-const ADDA_HIDE_KEYS = ["stories", "reels", "market", "suggest", "extra", "ads"];
+const ADDA_HIDE_KEYS = ["feed", "stories", "reels", "market", "suggest", "extra", "ads"];

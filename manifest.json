@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Adda for Facebook",
-  "version": "2.0.0",
-  "description": "A calm Facebook with a full-height chat panel. Runs only on this computer.",
+  "version": "3.0.0",
+  "description": "A dark, calm Facebook built around your chats. Runs only on this computer.",
   "permissions": [
     "storage"
   ],

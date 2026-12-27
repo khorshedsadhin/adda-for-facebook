@@ -13,7 +13,9 @@ const AddaUnread = (() => {
   const OPENED_BY_PERSON = 5000; // a chat can take a few seconds to appear after a click
   const PAGE_START = 8000; // chats restored after a refresh are not new
 
-  let enabled = false;
+  let enabled = false; // watch for new messages
+  let holding = false; // and keep chats from being marked as seen by themselves
+  let notify = () => {};
   let resting = null; // { box, range } of the box we last put to rest
   let restTimer = 0;
   // card -> { strip, text, button, fresh, label, last, lastSide, readyAt, waiting, changedAt }
@@ -23,17 +25,22 @@ const AddaUnread = (() => {
   // ---------- Did the person do this, or Facebook? ----------
 
   let lastAction = -Infinity;
+  let lastOutside = -Infinity; // the last action that was not inside a chat
   let quietUntil = 0;
-  const refused = new WeakMap(); // box -> how often its own focus was refused
+  const refused = new WeakMap(); // box -> { times, at }: how often its own focus was refused lately
 
   function noteAction(e) {
     if (!e.isTrusted) return; // clicks made by Adda or Facebook
     // Clicking around in posts never opens a chat.
-    if (e.target instanceof Element && e.target.closest('[aria-posinset], [role="article"]')) return;
+    if (e.target instanceof Element && e.target.closest('[aria-posinset], [role="article"], .adda-fold')) return;
+    if (!(e.target instanceof Element && e.target.closest(CARD))) lastOutside = performance.now();
     lastAction = performance.now();
   }
 
-  const byPerson = () => performance.now() - lastAction < OPENED_BY_PERSON;
+  // Typing in one chat does not open another.
+  const byPerson = () => performance.now() - lastOutside < OPENED_BY_PERSON;
+  // Typing in one chat says nothing about a folded one or one that just appeared.
+  const wants = (box) => performance.now() - (box.closest(`${CARD}:not([data-adda-folded])`) ? lastAction : lastOutside) < OPENED_BY_PERSON;
   const settling = () => performance.now() < Math.max(PAGE_START, quietUntil);
 
   function inChatPopup(box) {
@@ -57,20 +64,29 @@ const AddaUnread = (() => {
     if (el.textContent !== text) el.textContent = text;
   }
 
+  // In words, or "" when all is read.
+  function status(card) {
+    const chat = chats.get(card);
+    const count = chat?.fresh.size;
+    if (!count) return "";
+    // Without having watched them arrive, unread messages cannot be counted.
+    return chat.label ? (count > 1 ? "New messages" : chat.label) : `${count} new`;
+  }
+
   function render(card) {
+    notify();
     const chat = chats.get(card);
     if (!chat?.strip) return;
     const count = chat.fresh.size;
     chat.strip.toggleAttribute("data-unread", count > 0);
-    // Without having watched them arrive, unread messages cannot be counted.
-    const label = chat.label ? (count > 1 ? "New messages" : chat.label) : `${count} unread`;
-    setText(chat.text, count ? label : "All read");
+    setText(chat.text, status(card) || "All read");
     chat.button.hidden = !count;
     chat.strip.style.top = `${card.querySelector("[data-adda-head]")?.offsetHeight ?? 0}px`;
     if (!chat.strip.isConnected) card.append(chat.strip);
   }
 
   function addStrip(card, chat) {
+    if (!holding || chat.strip) return;
     chat.strip = document.createElement("div");
     chat.strip.className = "adda-strip";
     chat.text = document.createElement("span");
@@ -95,19 +111,21 @@ const AddaUnread = (() => {
     chat.waiting = false;
     chat.label = "";
     chat.changedAt = Date.now();
-    if (!chat.strip) addStrip(card, chat);
+    addStrip(card, chat);
     render(card);
-    remember(card, "read");
+    chat.judged = true;
+    if (holding) remember(card, "read");
   }
 
   function flagLast(card, label) {
     const chat = chats.get(card);
     if (chat.fresh.size && chat.label === label) return;
+    chat.judged = true;
     chat.last.setAttribute("data-adda-new", "");
     chat.fresh.add(chat.last);
     chat.label = label;
     chat.changedAt = Date.now();
-    if (!chat.strip) addStrip(card, chat);
+    addStrip(card, chat);
     render(card);
   }
 
@@ -194,14 +212,14 @@ const AddaUnread = (() => {
     for (const [card, chat] of chats) {
       // Give the list a moment to catch up after any change.
       if (!card.isConnected || !card.checkVisibility({ visibilityProperty: true }) || !chat.last?.isConnected || Date.now() < Math.max(chat.readyAt, (chat.changedAt ?? 0) + 3000)) continue;
-      if (activeBox()?.closest(CARD) === card) continue;
+      if (inView(card) || activeBox()?.closest(CARD) === card) continue;
       const name = chatName(card);
       const unread = name ? unreadInList(name) : null;
       if (unread === true && chat.lastSide === "theirs" && (!chat.fresh.size || chat.label === "May be unread")) {
         chat.waiting = true;
         flagLast(card, "Unread");
         remember(card, "unread");
-      } else if (unread === false && (chat.fresh.size || !chat.strip)) {
+      } else if (unread === false && (chat.fresh.size || !chat.judged)) {
         markRead(card);
       }
     }
@@ -209,17 +227,20 @@ const AddaUnread = (() => {
 
   // ---------- Spotting new messages ----------
 
+  // Without holding back, a chat that is open and not folded counts as read.
+  const inView = (card) => !holding && !card.hasAttribute("data-adda-folded");
+
   // Decide once the messages have loaded whether the last one is unread.
   async function judge(card, restored, triesLeft = 20) {
     await memoryReady;
     const chat = chats.get(card);
-    if (!enabled || !chat || chat.strip || !card.isConnected || chat.fresh.size) return;
+    if (!enabled || !chat || chat.judged || !card.isConnected || chat.fresh.size) return;
     if (!chat.last || Date.now() < chat.readyAt) {
       if (triesLeft) setTimeout(judge, 500, card, restored, triesLeft - 1);
       return;
     }
     // Opening a chat from the list marks it as seen on Facebook too.
-    if (!chat.waiting || activeBox()?.closest(CARD) === card || chat.lastSide !== "theirs") return markRead(card);
+    if (inView(card) || !chat.waiting || activeBox()?.closest(CARD) === card || chat.lastSide !== "theirs") return markRead(card);
     if (!restored) {
       flagLast(card, "New message");
       return remember(card, "unread");
@@ -272,7 +293,7 @@ const AddaUnread = (() => {
     if (chat.last?.isConnected && last.el !== chat.last && Date.now() > chat.readyAt) {
       const line = chat.last.getBoundingClientRect().bottom - 1;
       const added = messages.filter((m) => m.r.top >= line);
-      const open = document.hasFocus() && activeBox()?.closest(CARD) === card;
+      const open = inView(card) || (document.hasFocus() && activeBox()?.closest(CARD) === card);
       if (open || (last.side === "mine" && added.length)) {
         markRead(card);
       } else {
@@ -281,7 +302,7 @@ const AddaUnread = (() => {
           el.setAttribute("data-adda-new", "");
           chat.fresh.add(el);
         }
-        if (chat.fresh.size && !chat.strip) addStrip(card, chat);
+        if (chat.fresh.size) addStrip(card, chat);
         chat.changedAt = Date.now();
         render(card);
         if (chat.fresh.size) remember(card, "unread");
@@ -293,10 +314,26 @@ const AddaUnread = (() => {
 
   // ---------- Resting the message box ----------
 
+  let lastRange = null; // { box, range } of the cursor in the active box
+
+  document.addEventListener("selectionchange", () => {
+    const box = holding && activeBox();
+    const selection = getSelection();
+    if (box && selection.rangeCount && box.contains(selection.anchorNode)) lastRange = { box, range: selection.getRangeAt(0).cloneRange() };
+  });
+
+  // Puts the cursor back where it was.
+  function wake(box, range) {
+    box.focus();
+    if (!range?.startContainer.isConnected) return;
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  }
+
   function rest() {
     clearTimeout(restTimer);
     const box = activeBox();
-    if (!enabled || !box) return;
+    if (!holding || !box) return;
     const selection = getSelection();
     const range = selection.rangeCount && box.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null;
     box.blur();
@@ -305,7 +342,7 @@ const AddaUnread = (() => {
 
   function stayAwake() {
     clearTimeout(restTimer);
-    if (enabled && activeBox()) restTimer = setTimeout(rest, REST_AFTER);
+    if (holding && activeBox()) restTimer = setTimeout(rest, REST_AFTER);
   }
 
   function hasUnread(card) {
@@ -320,11 +357,15 @@ const AddaUnread = (() => {
     (e) => {
       if (!enabled || !e.target.matches?.(BOX)) return;
       // Facebook moved the cursor here by itself. That would mark it as seen.
-      const refusals = refused.get(e.target) ?? 0;
-      if (!byPerson() && refusals < 3 && inChatPopup(e.target)) {
-        refused.set(e.target, refusals + 1);
+      const before = refused.get(e.target);
+      const times = before && performance.now() - before.at < 2000 ? before.times : 0;
+      if ((holding || e.target.closest("[data-adda-folded]")) && !wants(e.target) && times < 3 && inChatPopup(e.target)) {
+        refused.set(e.target, { times: times + 1, at: performance.now() });
         e.stopImmediatePropagation();
+        const from = e.relatedTarget; // the chat the person was writing in
+        const range = from === lastRange?.box ? lastRange.range : null;
         e.target.blur();
+        if (from?.matches?.(BOX) && from.closest(CARD)) wake(from, range);
         return;
       }
       const card = e.target.closest(CARD);
@@ -342,16 +383,12 @@ const AddaUnread = (() => {
     (e) => {
       noteAction(e);
       stayAwake();
-      if (!enabled || !resting || document.activeElement !== document.body) return;
+      if (!holding || !resting || document.activeElement !== document.body) return;
       if (e.key.length !== 1 || e.key === " " || e.ctrlKey || e.metaKey || e.altKey) return;
       const { box, range } = resting;
       if (!box.isConnected || hasUnread(box.closest(CARD))) return;
       e.stopImmediatePropagation(); // Facebook has single-key shortcuts
-      box.focus();
-      if (range?.startContainer.isConnected) {
-        getSelection().removeAllRanges();
-        getSelection().addRange(range);
-      }
+      wake(box, range);
     },
     true
   );
@@ -364,6 +401,7 @@ const AddaUnread = (() => {
       (e) => {
         if (!enabled || !(e.target instanceof Element)) return;
         noteAction(e);
+        if (!holding) return;
         if (type === "pointerdown") resting = null;
         const card = e.target.closest(CARD);
         if (!card || !hasUnread(card) || !e.target.closest("[data-adda-list]")) return;
@@ -391,16 +429,26 @@ const AddaUnread = (() => {
     sweep() {
       for (const card of chats.keys()) if (!card.isConnected) chats.delete(card);
     },
-    setEnabled(value) {
-      if (value === enabled) return;
-      enabled = value;
-      if (value) {
-        quietUntil = performance.now() + 2000;
-        return stayAwake();
-      }
+    status,
+    chatName,
+    onChange(callback) {
+      notify = callback;
+    },
+    // The chat was unfolded.
+    opened(card) {
+      if (!holding) markRead(card);
+    },
+    setEnabled(value, hold) {
+      hold = value && hold;
+      if (value === enabled && hold === holding) return;
       clearTimeout(restTimer);
       resting = null;
       [...chats.keys()].forEach(forget);
+      enabled = value;
+      holding = hold;
+      if (!value) return;
+      quietUntil = performance.now() + 2000;
+      stayAwake();
     },
   };
 })();

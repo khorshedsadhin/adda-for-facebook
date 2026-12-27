@@ -20,7 +20,7 @@
     setAttr(root, "data-adda-hide", ADDA_HIDE_KEYS.filter((k) => settings[k]).join(" "));
     if (!settings.on || !settings.panel) releaseAllChats();
     if (!settings.on) clearBubbles();
-    AddaUnread.setEnabled(settings.on && settings.panel && settings.hold);
+    AddaUnread.setEnabled(settings.on && settings.panel, settings.hold);
     schedule();
   }
 
@@ -71,6 +71,9 @@
 
   function releaseChat(card) {
     AddaUnread.forget(card);
+    unfold(card);
+    card.querySelector(":scope > .adda-fold")?.remove();
+    if (openCard === card) openCard = null;
     const names = ["data-adda-chat", "data-adda-field", "data-adda-col", "data-adda-fill", "data-adda-head", "data-adda-plain", "data-adda-list", "data-adda-foot"];
     for (const name of names) {
       card.removeAttribute(name);
@@ -80,7 +83,7 @@
       el.removeAttribute("data-adda-shell");
     }
     card.style.removeProperty("--adda-index");
-    card.style.removeProperty("--adda-count");
+    card.style.removeProperty("--adda-folded-count");
     scrollers.delete(card);
     shown.delete(card);
   }
@@ -208,34 +211,111 @@
     }
   }
 
-  // ---------- At most two chats ----------
+  // ---------- One open chat, the rest folded ----------
 
-  const MAX_CHATS = 2;
   const lastUsed = new WeakMap(); // chat card -> order of last use
   let useCount = 0;
+  let openCard = null;
   const parkTried = new WeakSet();
+
+  // Did the person just ask for a chat? A click in the page or in the list of
+  // minimized chats counts. Typing in another chat does not.
+  const PICK_TIME = 5000; // a chat can take a few seconds to appear
+  let lastPick = -Infinity;
+  const picked = () => performance.now() - lastPick < PICK_TIME;
+
+  function notePick(e) {
+    if (!e.isTrusted || !(e.target instanceof Element)) return;
+    if (e.type === "keydown" && e.key !== "Enter" && e.key !== " ") return;
+    if (e.target.closest('[data-adda-chat], [aria-posinset], [role="article"], [role="textbox"]')) return;
+    lastPick = performance.now();
+  }
+  addEventListener("pointerdown", notePick, true);
+  addEventListener("keydown", notePick, true);
+
+  function openChat(card) {
+    openCard = card;
+    lastUsed.set(card, ++useCount);
+    schedule();
+  }
 
   addEventListener(
     "focusin",
     (e) => {
       const card = e.target instanceof Element && e.target.closest("[data-adda-chat]");
-      if (card) lastUsed.set(card, ++useCount);
+      if (!card) return;
+      if (e.target.closest(".adda-fold")) return e.stopImmediatePropagation();
+      // AddaUnread has already turned away focus that Facebook moved by itself.
+      if (document.activeElement === e.target) openChat(card);
     },
     true
   );
 
+  // Facebook must not notice a click on a folded chat. It would put the cursor
+  // in the message box, and that marks the chat as seen.
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+    addEventListener(
+      type,
+      (e) => {
+        const button = e.target instanceof Element && e.target.closest(".adda-fold");
+        if (!button) return;
+        e.stopImmediatePropagation();
+        if (type === "click") openChat(button.parentElement);
+      },
+      true
+    );
+  }
+
+  // Keeps the Tab key out of the parts that are cut off.
+  const setInert = (card, value) => {
+    for (const el of card.querySelectorAll("[data-adda-head], [data-adda-list]")) if (el.inert !== value) el.inert = value;
+  };
+
+  function fold(card) {
+    card.setAttribute("data-adda-folded", "");
+    setInert(card, true);
+    let button = card.querySelector(":scope > .adda-fold");
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "adda-fold";
+      button.append(document.createElement("span"));
+      card.append(button);
+    }
+    const news = AddaUnread.status(card);
+    button.toggleAttribute("data-unread", !!news);
+    if (button.firstChild.textContent !== news) button.firstChild.textContent = news;
+    setAttr(button, "aria-label", `Open chat with ${AddaUnread.chatName(card) || "this person"}${news ? `, ${news}` : ""}`);
+  }
+
+  function unfold(card) {
+    if (!card.hasAttribute("data-adda-folded")) return;
+    const hadFocus = document.activeElement?.closest(".adda-fold")?.parentElement === card;
+    card.removeAttribute("data-adda-folded");
+    setInert(card, false);
+    AddaUnread.opened(card);
+    // Keep keyboard users in the chat, on something that does not mark it as seen.
+    if (hadFocus) card.querySelector('.adda-strip button:not([hidden]), [data-adda-head] [role="button"]')?.focus();
+  }
+
+  function chooseOpen(cards, fresh) {
+    // A chat that Facebook opens by itself never takes the place of the open one.
+    if (fresh.length && picked()) openCard = fresh.at(-1);
+    if (!cards.includes(openCard)) openCard = cards.length ? cards.reduce((a, b) => (lastUsed.get(b) > lastUsed.get(a) ? b : a)) : null;
+  }
+
   // Uses Facebook's own minimize button, so the chat stays one click away.
   function parkExtraChats(cards) {
-    const newest = cards.reduce((a, b) => (lastUsed.get(b) > lastUsed.get(a) ? b : a), cards[0]);
     const idle = cards
-      .filter((card) => card !== newest && !card.contains(document.activeElement) && !parkTried.has(card))
+      .filter((card) => card !== openCard && !parkTried.has(card))
       .sort((a, b) => lastUsed.get(a) - lastUsed.get(b));
-    for (const card of idle.slice(0, Math.max(0, cards.length - MAX_CHATS))) {
+    for (const card of idle.slice(0, Math.max(0, cards.length - settings.maxChats))) {
       const button = card.querySelector('[role="button"][aria-label^="Minimi" i]');
       if (!button) continue;
       parkTried.add(card);
       shown.delete(card);
       card.setAttribute("data-adda-parked", "");
+      setInert(card, false); // an inert button ignores clicks
       button.click();
       // If Facebook did not minimize it, show it again instead of losing it.
       setTimeout(() => {
@@ -254,6 +334,7 @@
   const isShown = (card) => card.isConnected && card.checkVisibility({ visibilityProperty: true }) && card.offsetHeight > 0;
 
   function onScreen(cards) {
+    const fresh = [];
     for (const card of shown) if (!card.isConnected) shown.delete(card);
     // Facebook puts the newest chat first, so go through them backwards.
     const visible = [...cards].reverse().filter((card) => {
@@ -263,6 +344,7 @@
           // Just opened or brought back.
           lastUsed.set(card, ++useCount);
           openedAt.set(card, useCount);
+          fresh.push(card);
         }
         shown.add(card);
         return true;
@@ -271,7 +353,9 @@
       parkTried.delete(card);
       return false;
     });
-    return visible.sort((a, b) => openedAt.get(a) - openedAt.get(b));
+    visible.sort((a, b) => openedAt.get(a) - openedAt.get(b));
+    chooseOpen(visible, fresh);
+    return visible;
   }
 
   // Hiding a chat changes nothing that the page observer below can see.
@@ -298,6 +382,7 @@
         markHead(card, button);
         markShells(card);
         card.setAttribute("data-adda-chat", "");
+        liftAncestors(card);
       } else if (!card.querySelector("[data-adda-head]")) {
         markHead(card, button);
       }
@@ -305,9 +390,12 @@
     }
 
     cards = parkExtraChats(onScreen(cards));
-    cards.forEach((card, i) => {
-      card.style.setProperty("--adda-index", i);
-      card.style.setProperty("--adda-count", cards.length);
+    const folded = cards.filter((card) => card !== openCard);
+    cards.forEach((card) => {
+      const isOpen = card === openCard;
+      const index = isOpen ? folded.length : folded.indexOf(card);
+      card.style.setProperty("--adda-index", index);
+      card.style.setProperty("--adda-folded-count", folded.length);
 
       markField(card);
       if (!scrollers.get(card)?.isConnected) {
@@ -320,8 +408,10 @@
         }
       }
       if (scrollers.has(card)) markFoot(card, scrollers.get(card));
-      const expectedTop = 68 + ((innerHeight - 68) / cards.length) * i; // 56px header, 12px gap
-      if (Math.abs(card.getBoundingClientRect().top - expectedTop) > 2) liftAncestors(card);
+      if (isOpen) unfold(card);
+      else fold(card);
+      const expectedTop = 72 + 76 * index; // see the sizes at the top of layout.css
+      if (!card.getAnimations().length && Math.abs(card.getBoundingClientRect().top - expectedTop) > 2) liftAncestors(card);
     });
 
     root.toggleAttribute("data-adda-chatting", cards.length > 0);
@@ -531,8 +621,9 @@
   }
 
   function updateFeed() {
-    if (location.pathname !== "/") return;
     const main = document.querySelector('[role="main"]');
+    main?.toggleAttribute("data-adda-home", location.pathname === "/");
+    if (location.pathname !== "/") return;
     if (!main) return;
 
     // The story row above the feed is not a feed unit.
@@ -611,6 +702,7 @@
     attributeFilter: ["aria-label"], // a status icon can change from sent to delivered
   });
   addEventListener("resize", schedule);
+  AddaUnread.onChange(schedule);
   applySettings();
 
   // ---------- Layout report ----------
@@ -642,7 +734,28 @@
     for (const child of el.children) describe(child, depth + 1, lines);
   }
 
+  // What Adda could not find on this page, in words for the settings window.
+  function findProblems() {
+    const problems = [];
+    if (!settings.on) return problems;
+    if (!root.classList.contains("__fb-dark-mode")) problems.push("Turn on dark mode in Facebook. Adda is made for it.");
+    if (root.lang && !root.lang.startsWith("en")) problems.push("Set Facebook to English. Adda finds some buttons by their names.");
+    const isHome = location.pathname === "/";
+    if (isHome && !document.querySelector("[data-adda-home]")) problems.push("The feed was not found.");
+    if (isHome && innerWidth > 1100 && !document.querySelector("[data-adda-nav]")) problems.push("The menu on the left was not found.");
+    if (settings.panel) {
+      for (const button of document.querySelectorAll(CLOSE_CHAT)) {
+        if (!button.checkVisibility({ visibilityProperty: true }) || button.closest("[data-adda-parked]")) continue;
+        const card = button.closest("[data-adda-chat]");
+        if (!card) problems.push("An open chat was not recognized.");
+        else if (!card.querySelector("[data-adda-head]") || !scrollers.has(card)) problems.push("Part of an open chat was not found.");
+      }
+    }
+    return [...new Set(problems)];
+  }
+
   chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+    if (message === "adda-check") return void reply({ problems: findProblems(), chats: document.querySelectorAll("[data-adda-chat]").length });
     if (message !== "adda-report") return;
     const lines = [`window ${innerWidth}x${innerHeight}, dark ${root.classList.contains("__fb-dark-mode")}, ${JSON.stringify(settings)}`];
     const targets = [
