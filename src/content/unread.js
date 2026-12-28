@@ -181,6 +181,7 @@ const AddaUnread = (() => {
     delete memory[key]; // re-adding moves it to the end, so the oldest go first
     memory[key] = { end, state };
     for (const old of Object.keys(memory).slice(0, -200)) delete memory[old];
+    if (!chrome.runtime?.id) return; // Adda was reloaded, this tab still runs the old copy
     chrome.storage.local.set({ chats: memory });
   }
 
