@@ -399,6 +399,7 @@
   let inboxList = null;
   let inboxScroller = null;
   let inboxTop = 0; // how far the list was scrolled
+  let inboxReopened = false; // a new list should start where the old one was
   let inboxCopy = null;
   let lastKey = -Infinity;
 
@@ -495,16 +496,23 @@
     );
   }
 
+  // Search results and the other tabs come with a scroller of their own.
+  function unstretchInbox(list) {
+    for (const name of ["data-adda-col", "data-adda-fill"]) {
+      list.removeAttribute(name);
+      list.querySelectorAll(`[${name}]`).forEach((el) => el.removeAttribute(name));
+    }
+    inboxScroller = null;
+  }
+
   function unmarkInbox() {
     for (const el of document.querySelectorAll("[data-adda-inbox-shell]")) el.removeAttribute("data-adda-inbox-shell");
     // Facebook keeps the popup and places it with a transform. Left lifted, it
     // would open partly outside the window.
     for (const el of document.querySelectorAll('[data-adda-lift="inbox"]')) el.removeAttribute("data-adda-lift");
     for (const list of document.querySelectorAll("[data-adda-inbox]")) {
-      for (const name of ["data-adda-inbox", "data-adda-col", "data-adda-fill"]) {
-        list.removeAttribute(name);
-        list.querySelectorAll(`[${name}]`).forEach((el) => el.removeAttribute(name));
-      }
+      list.removeAttribute("data-adda-inbox");
+      unstretchInbox(list);
     }
     inboxScroller = null;
   }
@@ -513,7 +521,9 @@
   function showCopy() {
     if (!inboxList || inboxCopy) return;
     const copy = inboxList.cloneNode(true);
+    const searching = !!inboxList.querySelector("input")?.value;
     inboxList = null;
+    inboxReopened = true;
     copy.removeAttribute("data-adda-inbox");
     copy.setAttribute("data-adda-inbox-copy", "");
     copy.setAttribute("aria-hidden", "true");
@@ -524,6 +534,7 @@
       stretch(copy, scroller);
       scroller.scrollTop = inboxTop;
     }
+    if (searching) inboxTop = 0; // that was the place in the results
     inboxCopy = copy;
     setTimeout(() => inboxCopy === copy && hideCopy(), 5000);
   }
@@ -547,11 +558,14 @@
 
   function keepInbox() {
     let list = document.querySelector("[data-adda-inbox]");
+    const button = document.querySelector(INBOX_BUTTON);
     // Facebook can keep a closed popup on the page, hidden, or reuse its box.
-    if (!list || !list.offsetHeight || !list.querySelector(INBOX_SEARCH)) {
-      if (inboxList) showCopy();
+    // While searching, the search box can go by another name.
+    if (!list || !list.offsetHeight || !(list.querySelector(INBOX_SEARCH) || (button?.getAttribute("aria-expanded") === "true" && list.querySelector("input")))) {
+      const next = findInbox();
+      if (inboxList && !next) showCopy();
       unmarkInbox();
-      list = findInbox();
+      list = next;
     }
     if (list) {
       markInbox(list);
@@ -560,11 +574,14 @@
       inboxTries = 0;
       inboxList = list;
       if (Math.abs(list.getBoundingClientRect().left - 8) > 2) liftAncestors(list, "inbox");
-      if (!inboxScroller?.isConnected) {
+      if (!inboxScroller?.isConnected || !inboxScroller.offsetHeight) {
+        if (inboxScroller) unstretchInbox(list);
         inboxScroller = findScroller(list);
         if (inboxScroller) {
           stretch(list, inboxScroller);
-          if (inboxTop) inboxScroller.scrollTop = inboxTop;
+          if (inboxReopened) inboxScroller.scrollTop = inboxTop;
+          inboxReopened = false;
+          inboxTop = inboxScroller.scrollTop;
         }
       }
       if (inboxScroller) hideCopy();
@@ -573,7 +590,6 @@
     hideLoading();
     const wait = Math.max(lastKey + 1000, lastTouch + 300, inboxLoading ? inboxOpenedAt + INBOX_LOADING : 0) - performance.now();
     if (wait > 0) return retryInbox(wait + 20);
-    const button = document.querySelector(INBOX_BUTTON);
     if (!button || button.getAttribute("aria-expanded") === "true" || otherPopup()) return retryInbox(1000);
     if (inboxTries >= 3) {
       if (!inboxSeen) {
@@ -585,7 +601,8 @@
     inboxTries++;
     inboxLoading = true;
     inboxOpenedAt = performance.now();
-    const box = document.activeElement?.closest('[data-adda-chat] [role="textbox"]');
+    // A chat's message box, or a field such as "To" in a new message.
+    const box = document.activeElement?.closest('[data-adda-chat] [role="textbox"], input, textarea');
     const selection = getSelection();
     const range = box && selection.rangeCount && box.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null;
     inboxReturn = box && { box, range };
@@ -663,9 +680,11 @@
     return visible;
   }
 
-  // Hiding a chat changes nothing that the page observer below can see.
+  // Hiding a chat or the Messenger list changes nothing that the page observer
+  // below can see.
   setInterval(() => {
     if (document.hidden || !settings.on || !settings.panel) return;
+    if (inboxList && !inboxList.offsetHeight) return schedule();
     for (const card of document.querySelectorAll("[data-adda-chat]:not([data-adda-parked])")) {
       if (isShown(card) !== shown.has(card)) return schedule();
     }

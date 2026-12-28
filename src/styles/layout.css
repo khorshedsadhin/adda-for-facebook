@@ -247,6 +247,14 @@ html[data-adda="on"][data-adda-table="inbox"] [data-adda-inbox-shell="box"] {
   visibility: hidden !important;
 }
 
+/* Facebook puts menus and search results that open from the list in that same
+   box, a few wrappers deep, and places each with an inline transform. The list
+   has z-index 2. */
+html[data-adda="on"][data-adda-table="inbox"] [data-adda-inbox-shell="box"] [style*="transform"]:not([data-adda-inbox-shell], [data-adda-inbox], [data-adda-inbox] *) {
+  z-index: 3 !important;
+  visibility: visible !important;
+}
+
 /* The menu and the note about the feed would show around the chats. */
 html[data-adda="on"][data-adda-table] [data-adda-nav],
 html[data-adda="on"][data-adda-table][data-adda-chatting] [data-adda-home]::before {
