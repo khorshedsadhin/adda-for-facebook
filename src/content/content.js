@@ -1067,7 +1067,7 @@
         label ? (SAFE_WORDS.test(label) ? label : "*") : "-",
         `${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`,
         cs.position,
-        cs.display + (cs.display.includes("flex") ? ":" + cs.flexDirection : ""),
+        cs.display + (cs.display.includes("flex") ? ":" + cs.flexDirection : "") + (cs.visibility === "visible" ? "" : " " + cs.visibility) + (cs.opacity === "1" ? "" : " opacity " + cs.opacity) + (el.style.transform ? " placed" : ""),
         cs.overflowY,
         cs.backgroundColor + (cs.backgroundImage !== "none" ? "+image" : ""),
         marks.join(" "),
